@@ -1,5 +1,6 @@
 #include "Buttons.h"
 #include "board_pins.h"
+#include "Log.h"
 extern "C" {
 #include "board/pca9555.h"
 }
@@ -23,7 +24,11 @@ void Buttons::begin() {
     attachInterrupt(PIN_BOOT_BTN, bootIsr, CHANGE);
 }
 bool Buttons::bootDown() { return bootIsDown; }
-bool Buttons::sideDown() { return !(pca9555_read_input(ADRN_I2C_PORT, 1) & PCA_P1_BUTTON); }
+bool Buttons::sideDown() {
+    static uint32_t lastCfg = 0;
+    if (millis() - lastCfg > 1000) { lastCfg = millis(); uint8_t cfg = pca9555_read_config(ADRN_I2C_PORT, 1); if (!(cfg & PCA_P1_BUTTON)) { pca9555_set_config(ADRN_I2C_PORT, cfg | PCA_P1_BUTTON, 1); Log.println("[btn] side key pin was an output, set to input"); } }
+    return !(pca9555_read_input(ADRN_I2C_PORT, 1) & PCA_P1_BUTTON);
+}
 
 void Buttons::poll() {
     uint32_t now = millis();
@@ -32,7 +37,7 @@ void Buttons::poll() {
     if (bootEdge && !bootIsDown) {
         bootEdge = false;
         uint32_t held = bootReleaseAt - bootPressAt;
-        if (!longFired && held > 30 && held < LONG_MS && cb_) cb_(Btn::Boot, BtnEvent::Click);
+        if (!longFired && held > 30 && held < LONG_MS && cb_) { Log.println("[btn] BOOT click"); cb_(Btn::Boot, BtnEvent::Click); }
         longFired = false;
     }
     if (bootEdge && bootIsDown) bootEdge = false;
@@ -42,7 +47,7 @@ void Buttons::poll() {
         bool down = sideDown();
         if (down && !side_.down) { side_.down = true; side_.since = now; side_.longFired = false; }
         else if (down && side_.down && !side_.longFired && now - side_.since > LONG_MS) { side_.longFired = true; if (cb_) cb_(Btn::Side, BtnEvent::LongPress); }
-        else if (!down && side_.down) { side_.down = false; if (!side_.longFired && now - side_.since > 30 && cb_) cb_(Btn::Side, BtnEvent::Click); }
+        else if (!down && side_.down) { side_.down = false; if (!side_.longFired && now - side_.since > 30 && cb_) { Log.println("[btn] side click"); cb_(Btn::Side, BtnEvent::Click); } }
     }
 }
 }

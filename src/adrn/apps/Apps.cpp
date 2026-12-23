@@ -274,7 +274,7 @@ static lv_obj_t *buildSettings(lv_obj_t *parent) {
         if (millis() - armed < 5000) { armed = 0; if (!SD.exists(BACKUP_PATH)) { shell.toast("No backup on the card"); return; } shell.toast("Restoring and restarting...", 5000); lv_timer_handler(); lvport.tick(); if (restoreFromCard()) { delay(800); ESP.restart(); } else shell.toast("Backup file not valid", 4000); }
         else { armed = millis(); lv_label_set_text(lv_obj_get_child(lv_event_get_target(e), 0), LV_SYMBOL_WARNING "  Tap again within 5 s to restore"); }
     });
-    { snprintf(b, sizeof b, LV_SYMBOL_DOWNLOAD "  Check for firmware update (%s)", esp_ota_get_app_description()->version); uiButton(list, b, [](lv_event_t *) { checkUpdate(); });
+    { snprintf(b, sizeof b, LV_SYMBOL_DOWNLOAD "  Firmware update (%s)", String(esp_ota_get_app_description()->version).substring(0, 5).c_str()); uiButton(list, b, [](lv_event_t *) { checkUpdate(); });
       uiButton(list, LV_SYMBOL_EDIT "  Update URL", [](lv_event_t *) { promptText(shell.content(), "Address of release.json", updateUrl().c_str(), false, [](const String &v) { String u = v; u.trim(); Preferences p; if (p.begin("adrn", false)) { p.putString("upd_url", u); p.end(); } settingsBack(nullptr); }); }); }
     uiButton(list, LV_SYMBOL_REFRESH "  Restart", [](lv_event_t *) { shell.toast("Restarting..."); lv_timer_handler(); delay(500); ESP.restart(); });
     return list;

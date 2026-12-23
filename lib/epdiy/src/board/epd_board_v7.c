@@ -39,6 +39,7 @@
 #define CFG_PIN_WAKEUP      (PCA_PIN_PC15 >> 8)
 #define CFG_PIN_PWRGOOD     (PCA_PIN_PC16 >> 8)
 #define CFG_PIN_INT         (PCA_PIN_PC17 >> 8)
+#define CFG_PIN_BUTTON      (PCA_PIN_PC12 >> 8)   // LilyGO T5 S3 Pro side key, active low
 
 #define D15 GPIO_NUM_47
 #define D14 GPIO_NUM_21
@@ -143,7 +144,7 @@ static void epd_board_init(uint32_t epd_row_width) {
     ESP_ERROR_CHECK(gpio_isr_handler_add(CFG_INTR, interrupt_handler, (void *) CFG_INTR));
 
     // set all epdiy lines to output except TPS interrupt + PWR good
-    ESP_ERROR_CHECK(pca9555_set_config(config_reg.port, CFG_PIN_PWRGOOD | CFG_PIN_INT | __CFG_PIN_STV, 1));
+    ESP_ERROR_CHECK(pca9555_set_config(config_reg.port, CFG_PIN_PWRGOOD | CFG_PIN_INT | CFG_PIN_BUTTON | __CFG_PIN_STV, 1));
     
     pca9555_set_inversion(config_reg.port, 0x00, 0);
     pca9555_set_inversion(config_reg.port, 0x00, 1);
@@ -181,7 +182,7 @@ static void epd_board_deinit() {
 
   epd_lcd_deinit();
 
-  ESP_ERROR_CHECK(pca9555_set_config(config_reg.port, CFG_PIN_PWRGOOD | CFG_PIN_INT | CFG_PIN_VCOM_CTRL | CFG_PIN_PWRUP, 1));
+  ESP_ERROR_CHECK(pca9555_set_config(config_reg.port, CFG_PIN_PWRGOOD | CFG_PIN_INT | CFG_PIN_BUTTON | CFG_PIN_VCOM_CTRL | CFG_PIN_PWRUP, 1));
 
   int tries = 0;
   while (!((pca9555_read_input(config_reg.port, 1) & 0xC0) == 0x80)) {

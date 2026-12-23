@@ -1,5 +1,7 @@
 #include <vector>
 #include "Shell.h"
+#include "AdrnKeyboard.h"
+#include "QuickPanel.h"
 #include "LvglPort.h"
 #include "../hal/Board.h"
 #include <WiFi.h>
@@ -101,6 +103,7 @@ void Shell::showSplash(const char *version) {
 void Shell::registerApp(const AppDef &a) { apps_.push_back(a); }
 
 void Shell::showLauncher() {
+    closePopup(); AdrnKeyboard::destroy(); quickPanel.close();   // a button press must land on the launcher, whatever was open
     lv_obj_clean(content_);
     current_ = -1;
     lv_label_set_text(lblTitle_, "ADRN"); lv_obj_set_style_text_letter_space(lblTitle_, 2, 0);

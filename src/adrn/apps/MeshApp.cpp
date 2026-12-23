@@ -10,11 +10,12 @@
 #include <time.h>
 
 namespace adrn {
-enum MeshPage { MP_MENU, MP_THREADS, MP_CHAT, MP_NODES, MP_SETTINGS };
+enum MeshPage { MP_MENU, MP_THREADS, MP_CHAT, MP_NODES, MP_SETTINGS, MP_SCAN };
 static MeshPage page = MP_MENU;
 static String thread;
 static lv_obj_t *buildMesh(lv_obj_t *parent);
-static void goPage(MeshPage p) { page = p; lv_obj_clean(shell.content()); buildMesh(shell.content()); lvport.setRefresh(Refresh::Clean); }
+static void scanStop();
+static void goPage(MeshPage p) { if (page == MP_SCAN && p != MP_SCAN) scanStop(); page = p; lv_obj_clean(shell.content()); buildMesh(shell.content()); lvport.setRefresh(Refresh::Clean); }
 static void ago(time_t t, char *b, size_t n) {
     time_t now = time(nullptr); if (!t || now < 1600000000) { snprintf(b, n, "unknown"); return; }
     long d = now - t; if (d < 60) snprintf(b, n, "%lds ago", d); else if (d < 3600) snprintf(b, n, "%ldm ago", d / 60); else if (d < 86400) snprintf(b, n, "%ldh ago", d / 3600); else snprintf(b, n, "%ldd ago", d / 86400);
@@ -96,6 +97,48 @@ static void buildNodes(lv_obj_t *parent) {
     if (list.empty()) uiText(col, "Nothing heard yet. Nodes appear as soon as an advert or message is received on this preset.");
     else uiButton(col, LV_SYMBOL_TRASH "  Forget all", [](lv_event_t *) { meshClearNodes(); goPage(MP_NODES); });
 }
+// Scan: announce on the air, then list every node heard while the page is open.
+static time_t scanStart = 0; static lv_timer_t *scanTimer = nullptr; static lv_obj_t *scanList = nullptr, *scanHead = nullptr; static unsigned scanSeen = 0;
+static void scanFill() {
+    if (!scanList) return;
+    lv_obj_clean(scanList);
+    auto list = meshNodes(); std::sort(list.begin(), list.end(), [](const NodeView &x, const NodeView &y) { return x.lastHeard > y.lastHeard; });
+    unsigned n = 0; char b[220], a[24];
+    for (auto &nd : list) {
+        if (nd.lastHeard < scanStart) continue;
+        n++; ago(nd.lastHeard, a, sizeof a);
+        snprintf(b, sizeof b, "%s  %s\n%s   %s", nd.type == 2 ? LV_SYMBOL_LOOP : nd.type == 3 ? LV_SYMBOL_HOME : LV_SYMBOL_ENVELOPE, nd.name.c_str(), a, nd.detail.c_str());
+        lv_obj_t *bt = uiButton(scanList, b, [](lv_event_t *e) { nodePopup((const char *)lv_obj_get_user_data(lv_event_get_target(e))); });
+        lv_obj_set_height(bt, LV_SIZE_CONTENT); lv_obj_t *l = lv_obj_get_child(bt, 0); lv_obj_set_width(l, lv_pct(100)); lv_label_set_long_mode(l, LV_LABEL_LONG_WRAP); lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_LEFT, 0);
+        lv_obj_set_user_data(bt, dupKey(nd.key)); freeOnDelete(bt);
+    }
+    long el = time(nullptr) - scanStart;
+    snprintf(b, sizeof b, "%s  %lds   %u node%s heard   rx %u packets", n ? LV_SYMBOL_OK : LV_SYMBOL_REFRESH, el < 0 ? 0 : el, n, n == 1 ? "" : "s", (unsigned)meshcore.rxTotal());
+    if (scanHead) lv_label_set_text(scanHead, b);
+    if (!n) uiText(scanList, "Listening. Nearby MeshCore nodes answer an advert within a few seconds; repeaters further away take longer. Nothing heard means no node is in range on this preset.");
+    scanSeen = n;
+}
+static void scanStop() { if (scanTimer) { lv_timer_del(scanTimer); scanTimer = nullptr; } scanList = nullptr; scanHead = nullptr; }
+static void buildScan(lv_obj_t *parent) {
+    Shell::makeHeader(parent, "Scan for nodes", [](lv_event_t *) { scanStop(); goPage(MP_MENU); });
+    lv_obj_t *col = uiColumn(parent); lv_obj_set_style_pad_row(col, 8, 0);
+    scanHead = lv_label_create(col); lv_label_set_text(scanHead, LV_SYMBOL_REFRESH "  Announcing..."); lv_obj_set_width(scanHead, lv_pct(100)); lv_label_set_long_mode(scanHead, LV_LABEL_LONG_WRAP);
+    uiButton(col, LV_SYMBOL_UPLOAD "  Announce again (flood)", [](lv_event_t *) { shell.toast(meshcore.sendAdvert(true) ? "Flood advert sent" : "Radio not ready"); });
+    scanList = lv_obj_create(col); lv_obj_remove_style_all(scanList); lv_obj_set_width(scanList, lv_pct(100)); lv_obj_set_height(scanList, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(scanList, LV_FLEX_FLOW_COLUMN); lv_obj_set_style_pad_row(scanList, 6, 0);
+    lv_obj_add_event_cb(scanList, [](lv_event_t *) { scanStop(); }, LV_EVENT_DELETE, nullptr);   // leaving by any route stops the timer
+    scanStart = time(nullptr) - 1; scanSeen = 0;
+    bool ok = meshcore.sendAdvert(false); if (ok) { delay(300); meshcore.sendAdvert(true); }
+    if (!ok) shell.toast("Radio not ready");
+    scanFill();
+    if (scanTimer) lv_timer_del(scanTimer);
+    scanTimer = lv_timer_create([](lv_timer_t *) {
+        static unsigned lastRx = 0; static unsigned ticks = 0; ticks++;
+        unsigned rx = meshcore.rxTotal();
+        if (rx != lastRx) { lastRx = rx; scanFill(); return; }                 // new packet: rebuild the list
+        if (scanHead && scanSeen == 0) { char b[120]; long el = time(nullptr) - scanStart; snprintf(b, sizeof b, LV_SYMBOL_REFRESH "  %lds   0 nodes heard   rx %u packets", el < 0 ? 0 : el, rx); lv_label_set_text(scanHead, b); }
+    }, 5000, nullptr);
+}
 static void buildSettings(lv_obj_t *parent) {
     Shell::makeHeader(parent, "Mesh settings", [](lv_event_t *) { goPage(MP_MENU); });
     lv_obj_t *col = uiColumn(parent); lv_obj_set_style_pad_row(col, 8, 0); char b[200];
@@ -123,15 +166,17 @@ static lv_obj_t *buildMesh(lv_obj_t *parent) {
     if (page == MP_CHAT) { buildChat(parent); return parent; }
     if (page == MP_NODES) { buildNodes(parent); return parent; }
     if (page == MP_SETTINGS) { buildSettings(parent); return parent; }
+    if (page == MP_SCAN) { buildScan(parent); return parent; }
     Shell::makeHeader(parent, "Mesh");
     lv_obj_t *col = uiColumn(parent); lv_obj_set_style_pad_row(col, 10, 0); char b[120];
     uiText(col, meshStatusLine().c_str());
     snprintf(b, sizeof b, LV_SYMBOL_ENVELOPE "  Messages%s", meshUnread() ? (String("  (") + meshUnread() + " new)").c_str() : "");
     uiButton(col, b, [](lv_event_t *) { goPage(MP_THREADS); });
+    uiButton(col, LV_SYMBOL_WIFI "  Scan for nodes", [](lv_event_t *) { goPage(MP_SCAN); });
     uiButton(col, LV_SYMBOL_LIST "  Contacts", [](lv_event_t *) { goPage(MP_NODES); });
     uiButton(col, LV_SYMBOL_SETTINGS "  Settings", [](lv_event_t *) { goPage(MP_SETTINGS); });
     uiButton(col, LV_SYMBOL_UPLOAD "  Announce myself now", [](lv_event_t *) { shell.toast(meshAnnounce(false) ? "Advert sent" : "Radio not ready"); });
     return col;
 }
-void registerMeshApp() { page = MP_MENU; thread = meshDefaultThread(); shell.registerApp({ "Mesh", LV_SYMBOL_SHUFFLE, [](lv_obj_t *p) { page = MP_MENU; return buildMesh(p); } }); }
+void registerMeshApp() { page = MP_MENU; thread = meshDefaultThread(); shell.registerApp({ "Mesh", LV_SYMBOL_SHUFFLE, [](lv_obj_t *p) { scanStop(); page = MP_MENU; return buildMesh(p); } }); }
 }

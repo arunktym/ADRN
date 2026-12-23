@@ -76,6 +76,8 @@ static void serialCommands() {
     if (line == "W") { web.start(); return; }
     if (line == "R") { Log.println("[cmd] restart"); delay(100); ESP.restart(); }
     if (line == "Z") { Rtc::applyTimeZone(); return; }   // logs zone and local time
+    if (line == "B") { onButton(Btn::Side, BtnEvent::Click); return; }
+    if (line == "H") { onButton(Btn::Boot, BtnEvent::Click); return; }
     if (line == "Q") { if (quickPanel.isOpen()) quickPanel.close(); else quickPanel.open(); return; }
     if (line == "N") { wifi.setAutoConnect(true); Log.println("[cmd] wifi auto-connect on"); return; }
     if (line == "L") { Display::setLandscape(!display.landscape()); Log.printf("[cmd] landscape %s, restarting\n", display.landscape() ? "off" : "on"); delay(100); ESP.restart(); }
