@@ -1,0 +1,1 @@
+{ "name": "ed25519", "version": "1.0.0", "description": "Orson Peters Ed25519 (unmodified, seed.c omitted; the firmware supplies its own random seed)", "license": "Zlib" }

@@ -1,0 +1,6 @@
+.pio/
+secrets.ini
+*.log
+.vscode/
+.DS_Store
+releases/*/*-full.bin

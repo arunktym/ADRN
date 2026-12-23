@@ -1,0 +1,9 @@
+adrn-settings v1
+S	id_name	Adrian Example
+S	id_title	Security Researcher
+S	id_org	ADRN Labs
+S	id_phone	+61 400 000 000
+S	id_email	adrian@example.com
+S	id_note	Blood group O+
+S	id_photo	/pictures/test-photo.jpg
+S	sign	Do not disturb|Back at 15:00
