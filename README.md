@@ -6,7 +6,8 @@ messenger, notes pad, network monitor and file server on a 4.7" e-paper panel.
 ## Features
 
 - **Reader**: EPUB and TXT books from the memory card, serif text, page turns by
-  tap or button, remembers the position in every book.
+  tap or button, remembers the position in every book, select several
+  books to delete them.
 - **Mesh**: MeshCore companion over the SX1262 radio (915 MHz presets for
   Australia), channels, direct contacts, floods and adverts.
 - **Notes**: on-screen keyboard with word suggestions, notes saved as text files.
@@ -25,6 +26,18 @@ messenger, notes pad, network monitor and file server on a 4.7" e-paper panel.
   backup and restore to the card, firmware update check.
 - **Quick panel**: swipe down from the top for Wi-Fi, web, hotspot, screen
   clean, fast or quality refresh, light, rotation and sleep.
+
+## Keys
+
+| Key | Short press | Long press |
+|---|---|---|
+| BOOT | home (closes any popup or keyboard) | hold 2.5 s: deep sleep, BOOT or touch wakes |
+| Side key (S3, on the IO expander) | back | hold 2.5 s: clean the screen |
+| PWR | wired to the charger's QON pin, not to the CPU: starts the board after "Power off" | hold about 8 s: hardware reset of the battery path |
+| RST | reset | |
+
+"Power off" in Settings > Battery and sleep switches the battery path off
+(charger ship mode). It only works on battery; on USB power the board stays on.
 
 ## Hardware
 

@@ -58,6 +58,11 @@ BatteryInfo Power::read() {
 void Power::setChargeCurrent(uint16_t ma) { if (chargerOk_) ppm.setChargerConstantCurr(ma); }
 void Power::enableCharge(bool en) { if (!chargerOk_) return; if (en) ppm.enableCharge(); else ppm.disableCharge(); }
 
+bool Power::powerOff() {
+    if (!chargerOk_ || ppm.isVbusIn()) return false;
+    ppm.shutdown();
+    return true;
+}
 void Power::shutdownLoRaGpsRail(bool off) {
     uint8_t v = pca9555_read_write(ADRN_I2C_PORT, 0);
     v = off ? (v & ~PCA_P0_LORA_GPS_EN) : (v | PCA_P0_LORA_GPS_EN);

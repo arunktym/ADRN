@@ -120,6 +120,13 @@ static void batteryPopup() {
     idleText(t, sizeof t);
     uiButton(body, t, [](lv_event_t *e) { static const uint16_t v[] = { 0, 5, 15, 30, 60, 120 }; int i = 0; for (int k = 0; k < 6; k++) if (v[k] == g_idleSleepMin) i = k; g_idleSleepMin = v[(i + 1) % 6]; savePowerPrefs(); char o[64]; if (g_idleSleepMin) snprintf(o, sizeof o, LV_SYMBOL_POWER "  Sleep when idle: %u min", g_idleSleepMin); else snprintf(o, sizeof o, LV_SYMBOL_POWER "  Sleep when idle: never"); lv_label_set_text(lv_obj_get_child(lv_event_get_target(e), 0), o); });
     uiToggle(body, "Wake on touch", g_wakeTouch, [](lv_event_t *e) { g_wakeTouch = lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED); savePowerPrefs(); });
+    uiButton(body, LV_SYMBOL_CLOSE "  Power off (PWR key turns it on)", [](lv_event_t *) {
+        Shell::closePopup();
+        if (power.last().usb) { shell.toast("Unplug USB first: on USB power the board cannot switch off", 5000); return; }
+        shell.toast("Powering off. Hold the PWR key to start again.", 2000); lv_timer_handler(); lvport.tick(); delay(2200);
+        display.powerOff();
+        if (!power.powerOff()) shell.toast("Charger did not accept the power-off", 4000);
+    });
     uiButton(body, LV_SYMBOL_POWER "  Deep sleep now", [](lv_event_t *) { Shell::closePopup(); shell.toast(g_wakeTouch ? "Sleeping. Press BOOT or touch to wake." : "Sleeping. Press BOOT to wake."); lv_timer_handler(); delay(1500); sleeper.deep(0, g_wakeTouch); });
 }
 

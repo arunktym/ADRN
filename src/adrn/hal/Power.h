@@ -27,6 +27,7 @@ public:
     bool gaugeOk() const { return gaugeOk_; }
     bool chargerOk() const { return chargerOk_; }
     void shutdownLoRaGpsRail(bool off);
+    bool powerOff();        // battery path off (charger ship mode); the PWR key or USB power turns the board on again. False on USB power.
 private:
     BatteryInfo info_;
     bool gaugeOk_ = false, chargerOk_ = false;

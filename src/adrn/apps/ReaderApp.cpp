@@ -9,6 +9,8 @@
 #include "../reader/Paginator.h"
 #include <SD.h>
 #include <Preferences.h>
+#include <algorithm>
+#include <vector>
 
 LV_FONT_DECLARE(serif_20); LV_FONT_DECLARE(serif_24); LV_FONT_DECLARE(serif_28); LV_FONT_DECLARE(serif_32);
 LV_FONT_DECLARE(serifb_24); LV_FONT_DECLARE(serifb_28);
@@ -206,36 +208,75 @@ static void backToLibrary() {
     lv_obj_clean(shell.content()); buildReader(shell.content()); lvport.setRefresh(Refresh::Clean); display.setPolicy(Refresh::Normal);
 }
 
+// Library. Tap opens a book; "Select" switches to a selection mode where tapping marks books and one button deletes them all.
+static bool selMode = false; static std::vector<String> selected;
+static bool isSelected(const String &path) { for (auto &s : selected) if (s == path) return true; return false; }
+static void rebuildLibrary() { lv_obj_clean(shell.content()); buildReader(shell.content()); lvport.setRefresh(Refresh::Clean); }
+static void deleteBook(const String &path) {
+    String id = Book::cacheId(path);
+    SD.remove(path);
+    File d = SD.open("/adrn/cache");                      // text, index, bookmarks and chapter files of this book
+    if (d) { std::vector<String> gone; for (File f = d.openNextFile(); f; f = d.openNextFile()) { String n = f.name(); int s = n.lastIndexOf('/'); if (s >= 0) n = n.substring(s + 1); if (n.startsWith(id)) gone.push_back("/adrn/cache/" + n); f.close(); } d.close(); for (auto &g : gone) SD.remove(g); }
+    Preferences p; if (p.begin("books", false)) { String k = "b" + id; if (p.isKey(k.c_str())) p.remove(k.c_str()); p.end(); }
+    Log.printf("[reader] deleted %s\n", path.c_str());
+}
+static void deleteSelected() {
+    unsigned n = selected.size(); for (auto &s : selected) deleteBook(s);
+    selected.clear(); selMode = false;
+    char b[48]; snprintf(b, sizeof b, "%u book%s deleted", n, n == 1 ? "" : "s"); shell.toast(b); rebuildLibrary();
+}
 static lv_obj_t *buildReader(lv_obj_t *parent) {
     loadPrefs();
-    Shell::makeHeader(parent, "Reader");
+    Shell::makeHeader(parent, selMode ? "Select books" : "Reader");
     lv_obj_t *col = uiColumn(parent); lv_obj_set_style_pad_row(col, 8, 0);
-    File d = SD.open("/books"); int n = 0;
-    if (d) {
-        for (File f = d.openNextFile(); f && n < 100; f = d.openNextFile()) {
-            String name = f.name(); int s = name.lastIndexOf('/'); if (s >= 0) name = name.substring(s + 1);
-            if (f.isDirectory() || name.startsWith(".") || !Book::isBook(name)) { f.close(); continue; }
-            BookInfo bi = Book::info("/books/" + name);
-            String id = Book::cacheId(bi.path); Preferences p; uint32_t pos = 0; if (p.begin("books", true)) { String k = "b" + id; if (p.isKey(k.c_str())) pos = p.getUInt(k.c_str(), 0); p.end(); }
-            char b[160];
-            String prog; if (pos) { File c = SD.open("/adrn/cache/" + id + ".txt"); if (c) { prog = "  " + String((int)((uint64_t)pos * 100 / (c.size() ? c.size() : 1))) + "% read"; c.close(); } }
-            String title = bi.title; if (title.length() > 52) title = title.substring(0, 50) + "...";   // at most two lines of title
-            snprintf(b, sizeof b, "%s\n%s  %lu KB%s", title.c_str(), bi.format.c_str(), (unsigned long)bi.sizeKB, prog.c_str());
-            lv_obj_t *bt = uiButton(col, b, [](lv_event_t *e) { openBook((const char *)lv_obj_get_user_data(lv_event_get_target(e))); });
-            lv_obj_set_height(bt, title.length() > 26 ? 112 : 84); lv_obj_t *lbl = lv_obj_get_child(bt, 0); lv_obj_set_style_text_align(lbl, LV_TEXT_ALIGN_LEFT, 0); lv_obj_align(lbl, LV_ALIGN_LEFT_MID, 0, 0); lv_obj_set_width(lbl, lv_pct(100)); lv_label_set_long_mode(lbl, LV_LABEL_LONG_WRAP);
-            lv_obj_set_user_data(bt, strdup(bi.path.c_str()));
-            lv_obj_add_event_cb(bt, [](lv_event_t *e) { free(lv_obj_get_user_data(lv_event_get_target(e))); }, LV_EVENT_DELETE, nullptr);
-            lv_obj_add_event_cb(bt, [](lv_event_t *e) {
-                static uint32_t armed = 0; const char *p = (const char *)lv_obj_get_user_data(lv_event_get_target(e));
-                if (millis() - armed < 4000) { SD.remove(p); shell.toast("Book deleted"); armed = 0; lv_obj_clean(shell.content()); buildReader(shell.content()); lvport.setRefresh(Refresh::Clean); }
-                else { armed = millis(); shell.toast("Hold again within 4 s to delete this book"); }
-            }, LV_EVENT_LONG_PRESSED, nullptr);
-            f.close(); n++;
+    std::vector<String> paths;
+    File d = SD.open("/books");
+    if (d) { for (File f = d.openNextFile(); f && paths.size() < 100; f = d.openNextFile()) { String name = f.name(); int s = name.lastIndexOf('/'); if (s >= 0) name = name.substring(s + 1); if (!f.isDirectory() && !name.startsWith(".") && Book::isBook(name)) paths.push_back("/books/" + name); f.close(); } d.close(); }
+    if (!paths.empty()) {
+        lv_obj_t *bar = lv_obj_create(col); lv_obj_remove_style_all(bar); lv_obj_set_size(bar, lv_pct(100), 52);
+        lv_obj_set_flex_flow(bar, LV_FLEX_FLOW_ROW); lv_obj_set_style_pad_column(bar, 8, 0);
+        if (!selMode) {
+            lv_obj_t *b1 = uiButton(bar, LV_SYMBOL_OK "  Select", [](lv_event_t *) { selMode = true; selected.clear(); rebuildLibrary(); }); lv_obj_set_height(b1, 48); lv_obj_set_flex_grow(b1, 1);
+        } else {
+            char t[40]; snprintf(t, sizeof t, LV_SYMBOL_TRASH "  Delete %u", (unsigned)selected.size());
+            lv_obj_t *b1 = uiButton(bar, t, [](lv_event_t *) {
+                if (selected.empty()) { shell.toast("Tap the books to delete first"); return; }
+                char q[80]; snprintf(q, sizeof q, "Delete %u book%s?", (unsigned)selected.size(), selected.size() == 1 ? "" : "s");
+                lv_obj_t *body = Shell::popup(q, 300);
+                uiText(body, "The files and their reading positions are removed from the card.");
+                uiButton(body, LV_SYMBOL_TRASH "  Delete", [](lv_event_t *) { Shell::closePopup(); deleteSelected(); });
+            }); lv_obj_set_height(b1, 48); lv_obj_set_flex_grow(b1, 2);
+            if (selected.empty()) lv_obj_set_style_text_color(b1, lv_color_make(120, 120, 120), 0);
+            lv_obj_t *b2 = uiButton(bar, "All", [](lv_event_t *e) {
+                lv_obj_t *c = lv_obj_get_parent(lv_obj_get_parent(lv_event_get_target(e)));
+                selected.clear(); for (uint32_t i = 0; i < lv_obj_get_child_cnt(c); i++) { lv_obj_t *o = lv_obj_get_child(c, i); if (lv_obj_get_user_data(o) && lv_obj_check_type(o, &lv_btn_class)) selected.push_back((const char *)lv_obj_get_user_data(o)); }
+                rebuildLibrary();
+            }); lv_obj_set_height(b2, 48); lv_obj_set_flex_grow(b2, 1);
+            lv_obj_t *b3 = uiButton(bar, "Cancel", [](lv_event_t *) { selMode = false; selected.clear(); rebuildLibrary(); }); lv_obj_set_height(b3, 48); lv_obj_set_flex_grow(b3, 1);
         }
-        d.close();
     }
-    if (!n) uiText(col, "No books yet. Copy EPUB, TXT, MD, FB2 or HTML files to /books on the SD card, or upload them in the browser (Network > Web server).");
-    else uiText(col, "Tap a book to read it, hold to delete it.");
+    for (auto &path : paths) {
+        BookInfo bi = Book::info(path);
+        String id = Book::cacheId(bi.path); Preferences p; uint32_t pos = 0; if (p.begin("books", true)) { String k = "b" + id; if (p.isKey(k.c_str())) pos = p.getUInt(k.c_str(), 0); p.end(); }
+        char b[160];
+        String prog; if (pos) { File c = SD.open("/adrn/cache/" + id + ".txt"); if (c) { prog = "  " + String((int)((uint64_t)pos * 100 / (c.size() ? c.size() : 1))) + "% read"; c.close(); } }
+        String title = bi.title; if (title.length() > 52) title = title.substring(0, 50) + "...";   // at most two lines of title
+        bool sel = selMode && isSelected(bi.path);
+        snprintf(b, sizeof b, "%s%s\n%s  %lu KB%s", selMode ? (sel ? LV_SYMBOL_OK "  " : "      ") : "", title.c_str(), bi.format.c_str(), (unsigned long)bi.sizeKB, prog.c_str());
+        lv_obj_t *bt = uiButton(col, b, [](lv_event_t *e) {
+            const char *path = (const char *)lv_obj_get_user_data(lv_event_get_target(e));
+            if (!selMode) { openBook(path); return; }
+            String s = path; bool was = isSelected(s);
+            if (was) selected.erase(std::remove(selected.begin(), selected.end(), s), selected.end()); else selected.push_back(s);
+            rebuildLibrary();
+        });
+        lv_obj_set_height(bt, title.length() > 26 ? 112 : 84); lv_obj_t *lbl = lv_obj_get_child(bt, 0); lv_obj_set_style_text_align(lbl, LV_TEXT_ALIGN_LEFT, 0); lv_obj_align(lbl, LV_ALIGN_LEFT_MID, 0, 0); lv_obj_set_width(lbl, lv_pct(100)); lv_label_set_long_mode(lbl, LV_LABEL_LONG_WRAP);
+        if (sel) { lv_obj_set_style_bg_color(bt, lv_color_black(), 0); lv_obj_set_style_text_color(bt, lv_color_white(), 0); lv_obj_set_style_bg_color(bt, lv_color_black(), LV_STATE_PRESSED); lv_obj_set_style_text_color(bt, lv_color_white(), LV_STATE_PRESSED); }
+        lv_obj_set_user_data(bt, strdup(bi.path.c_str()));
+        lv_obj_add_event_cb(bt, [](lv_event_t *e) { free(lv_obj_get_user_data(lv_event_get_target(e))); }, LV_EVENT_DELETE, nullptr);
+    }
+    if (paths.empty()) uiText(col, "No books yet. Copy EPUB, TXT, MD, FB2 or HTML files to /books on the SD card, or upload them in the browser (Network > Web server).");
+    else uiText(col, selMode ? "Tap the books to delete, then Delete." : "Tap a book to read it. Select lets you delete several at once.");
     return col;
 }
 // Reopen the book that was open when the device went to sleep.
@@ -245,5 +286,5 @@ bool readerResumeIfSleeping() {
     shell.open(shell.appIndex("Reader")); openBook(path); return true;
 }
 void readerOpenFile(const String &path) { shell.open(shell.appIndex("Reader")); openBook(path); }
-void registerReaderApp() { shell.registerApp({ "Reader", LV_SYMBOL_FILE, buildReader }); }
+void registerReaderApp() { shell.registerApp({ "Reader", LV_SYMBOL_FILE, [](lv_obj_t *p) { selMode = false; selected.clear(); return buildReader(p); } }); }
 }
