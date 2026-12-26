@@ -105,7 +105,7 @@ TLS certificate without a domain.
 
 ## Serial commands
 
-Type a letter on the serial monitor at 115200 baud.
+Type a letter on the serial monitor at 115200 baud (full list in the developer guide).
 
 | Command | Action |
 |---|---|
@@ -140,6 +140,15 @@ To flash a blank board:
 ```
 esptool.py --chip esp32s3 write_flash 0x0 releases/<version>/adrn-<version>-full.bin
 ```
+
+## Documentation
+
+- [User guide](docs/user-guide.md): every screen, key and setting
+- [Web UI and HTTP API](docs/web-api.md)
+- [Mesh](docs/mesh.md): how the MeshCore companion works
+- [Architecture](docs/architecture.md): how the code is put together
+- [Developer guide](docs/developer-guide.md): toolchain, conventions, serial test hooks, releases
+- [Troubleshooting](docs/troubleshooting.md)
 
 ## Layout
 

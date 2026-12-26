@@ -1,0 +1,168 @@
+# ADRN user guide
+
+ADRN runs on the LilyGO T5 E-Paper S3 Pro. Everything is driven by the touch
+screen; the two keys are shortcuts. This guide walks through each screen.
+
+## First start
+
+1. Insert a microSD card formatted as FAT32. ADRN creates `/books`, `/notes`,
+   `/pictures` and `/adrn` on demand (Settings > Memory card > Recreate
+   standard folders does it explicitly).
+2. On the very first boot the screen asks you to tap four corners. This
+   measures where the touch glass sits over the panel; redo it any time from
+   Settings > Calibrate screen edges.
+3. Open Network > Wi-Fi, scan and join a network. The clock sets itself from
+   the internet; pick your zone under Settings > Time zone.
+4. Turn on the web server (Network > Web server, or the quick panel). Its
+   address and password are shown on that page. User name: `adrn`.
+
+## The launcher and the status bar
+
+The launcher shows ten tiles. The bar above it shows the current app, the
+clock, the link state and the battery. Use Back or the BOOT key to leave an
+app.
+
+## Quick panel
+
+Swipe down from the top of the screen. The panel offers:
+
+| Tile | What it does |
+|---|---|
+| Wi-Fi | turns automatic connection on or off |
+| Web | starts or stops the web server |
+| Hotspot | opens a setup access point with its own password |
+| Clean | redraws the whole screen to remove ghosting |
+| Quality / Fast mode | refresh waveform: Quality is cleaner, Fast is quicker |
+| Light | frontlight on or off, the slider below sets the level |
+| Landscape / Portrait | rotates the screen; the board restarts |
+| Sleep | deep sleep now |
+
+The frontlight level and the orientation are remembered across restarts.
+Swipe up, tap the X or tap outside the panel to close it.
+
+## Keys
+
+| Key | Short press | Long press (2.5 s) |
+|---|---|---|
+| BOOT | home: back to the launcher, closing any popup or keyboard | deep sleep |
+| Side key | back one page | clean the screen |
+| PWR | starts the board after Power off | hardware reset of the battery path after about 8 s |
+| RST | reset | |
+
+## Reader
+
+Books live in `/books`. EPUB, TXT, Markdown, FB2 and HTML are supported.
+Copy files to the card or upload them from the web UI.
+
+- The library lists every book with its size and how far you have read.
+- Tap a book to open it. The first opening of a large EPUB converts it to
+  text in `/adrn/cache`; a 7 MB book takes about ten seconds, later openings
+  are instant.
+- Select marks several books; Delete removes them with their cache and
+  reading positions. All marks everything, Cancel leaves select mode.
+
+While reading:
+
+- Tap the right half of the page or press the side key for the next page,
+  the left half for the previous page.
+- Menu opens chapters, bookmarks (add, jump, hold to remove), search with
+  next match, font and spacing choices, "Sleep now" which keeps the page on
+  the screen and reopens the book when you wake the board, and Delete.
+- The position is saved on every page turn.
+
+## Mesh
+
+ADRN is a MeshCore companion node on the SX1262 radio. See
+[mesh.md](mesh.md) for the protocol notes. In the app:
+
+- **Messages** lists channels (the Public channel is built in) and direct
+  threads. Tap a thread to read, "Write a message" to send. Add a channel with
+  its name and base64 key.
+- **Scan for nodes** announces this node and lists every node heard while the
+  page is open, with signal and hop count. Tap a node to message it.
+- **Contacts** shows all nodes ever heard, newest first, with position when
+  they share it.
+- **Settings**: node name, mesh on or off, GPS position in adverts, automatic
+  adverts every N hours, zero-hop or flood adverts now, channel removal,
+  delete all messages. The radio preset is chosen under Network > LoRa.
+
+Messages that arrive while you are elsewhere show as a toast.
+
+## Monitor
+
+Add checks for web pages (HTTP or HTTPS, optionally expecting a text), TCP
+ports (host:port) and ping hosts, each with its own interval. The page shows
+the recent results as a strip, newest on the right, and a toast appears when
+a check goes down or comes back. Adding checks is easier in the browser.
+
+## Dashboard
+
+Clock, battery, weather for a location you set (latitude, longitude) and the
+monitor summary. "Start low-power dashboard" sleeps between redraws, waking
+every N minutes to refresh the clock and weather over Wi-Fi; that gives days
+of battery. Any touch or key returns to normal use.
+
+## Notes
+
+New note opens the keyboard. The keyboard suggests words as you type, learns
+the words you use, offers accented and symbol alternatives on a long press
+and has a number row. Notes are saved as text in `/notes`; tap the title to
+rename, Delete removes the file. A Bluetooth keyboard paired under Network >
+Bluetooth types into any text field.
+
+## Network
+
+- **Wi-Fi**: current connection, scan and join, known networks, automatic
+  connection on or off, a hotspot for setup.
+- **Bluetooth**: pair or forget a Bluetooth keyboard.
+- **LoRa**: radio preset. The presets are MeshCore regional settings for
+  Australia, New Zealand and the USA; this board is the 915 MHz variant, so
+  only 915 MHz presets are offered.
+- **Web server**: on or off, device name (also reachable as `name.local`),
+  port, read-only mode, upload size cap, idle switch-off, drop box folder,
+  which interface to serve on, the access log and the password.
+
+## Share
+
+Make a link to a file or folder that works without a password for 1 hour, 1
+day or 1 week. Text written here, or in the browser's Text share section, is
+available on both sides. Links can be shown as a QR code and revoked.
+
+## Display
+
+- **Show a picture**: JPEG files from `/pictures`, dithered to 16 greys.
+- **ID card**: name, title, organisation, phone, email and a note, with a QR
+  code that holds them as a contact. Edit the fields on the device.
+- **Sign**: two lines of large text, for a door or a desk.
+- **Hang**: draws the picture, card or sign and switches the board off. The
+  e-paper keeps the image without power; press BOOT to wake.
+
+## Files
+
+A browser for the whole card. Folders first, tap a folder to enter, Up goes
+back, + Folder makes one. Tap a file to open it in the matching app, or hold
+it for Open, Rename, Move to Books, Notes or Pictures, and Delete (asks
+twice). The card button mounts, unmounts, shows free space and can format
+the card.
+
+## Settings
+
+- **Backlight**: level and automatic switch-off when idle.
+- **Display**: Quality or Fast refresh, clean the screen now, landscape.
+- **Storage**: card information, unmount, mount, recreate standard folders,
+  format.
+- **Device**: time zone, date and time, sync time from the internet, system
+  information, battery and sleep, back up or restore all settings to the
+  card, firmware update check and the update URL, calibrate screen edges,
+  restart.
+
+**Battery and sleep** shows charge, voltage, current, temperature and an
+estimate of the remaining time. Sleep when idle sends the board to deep sleep
+after a chosen number of minutes of no touch; Wake on touch chooses whether a
+tap wakes it or only BOOT. Power off cuts the battery path entirely; the PWR
+key starts the board again. Power off is refused while USB is connected.
+
+**Firmware update** reads a `release.json` from the update URL, compares the
+version with the running one and offers to download and install the new
+image after checking its SHA-256. The same images can be uploaded by hand in
+the web UI's Settings section.
