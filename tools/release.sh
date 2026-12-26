@@ -6,6 +6,8 @@ cd "$(dirname "$0")/.."
 VER=$(tr -d ' \n' < VERSION)
 OUT=releases/$VER
 PIO=${PIO:-$HOME/.local/bin/pio}
+# never compile personal Wi-Fi defaults into a published image
+if [ -f secrets.ini ]; then mv secrets.ini secrets.ini.release-bak; trap 'mv secrets.ini.release-bak secrets.ini' EXIT; fi
 $PIO run -e adrn
 mkdir -p "$OUT"
 B=.pio/build/adrn
