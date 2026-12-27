@@ -211,11 +211,13 @@ esptool.py --chip esp32s3 write_flash 0x0 releases/<version>/adrn-<version>-full
 
 ## Status: what is tested
 
-Version 1.0.1 was checked on the hardware before release:
+Version 1.0.2 was checked on the hardware before release:
 
 | Area | Result |
 |---|---|
 | Sleep and wake (BOOT) | works; the board stays asleep |
+| Keys | BOOT power menu and side key work; the touch home key was driven from the test harness, not yet by hand |
+| Screen PIN | set, change, remove, wrong-try wait and its survival of a restart work (portrait) |
 | LoRa transmit | works on every preset tried, also during memory card writes |
 | LoRa receive | the radio listens and reports a clean channel; not yet confirmed against a second node |
 | Memory card, Wi-Fi, clock sync | work |

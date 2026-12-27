@@ -1,6 +1,6 @@
 # Changes
 
-## Unreleased
+## 1.0.2
 
 Keys
 - The touch home key under the screen works: it returns to the launcher from anywhere.
