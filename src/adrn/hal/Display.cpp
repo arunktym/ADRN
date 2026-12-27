@@ -20,10 +20,10 @@ bool Display::begin() {
     // epdiy re-ran i2c_param_config on the shared port; re-init Wire so every I2C device answers.
     Wire.end();
     Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL, 100000);
-    epd_poweron();
+    railsOn();
     lastTemp_ = tps_read_thermistor(ADRN_I2C_PORT);
     tempAge_ = 0;
-    epd_poweroff();
+    railsIdle();
     clear();   // multi-cycle clear erases whatever the previous firmware left on the panel
     return true;
 }
@@ -37,11 +37,6 @@ enum EpdDrawMode Display::toMode(Refresh r) {
 }
 
 float Display::temperature() { return lastTemp_; }
-
-void Display::drawImage(const uint8_t *img, EpdRect area, Refresh mode) {
-    blit(img, area);
-    update(area, mode);
-}
 
 // EPD_ROT_INVERTED_PORTRAIT: native x = ry, native y = nativeH - 1 - rx
 void Display::blit(const uint8_t *img, EpdRect r) {
@@ -75,7 +70,7 @@ void Display::blit(const uint8_t *img, EpdRect r) {
 void Display::update(EpdRect area, Refresh mode) {
     if (area.width <= 0 || area.height <= 0) return;
     uint32_t t0 = millis();
-    epd_poweron();
+    railsOn();
     uint32_t t1 = millis();
     if (++tempAge_ > 20) { lastTemp_ = tps_read_thermistor(ADRN_I2C_PORT); tempAge_ = 0; }
     enum EpdDrawMode m = toMode(mode);
@@ -87,23 +82,17 @@ void Display::update(EpdRect area, Refresh mode) {
         epd_hl_update_area(&hl_, m, (int)lastTemp_, area);
     }
     uint32_t t2 = millis();
-    epd_poweroff();
-    Log.printf("[epd] on %lu ms, draw %lu ms, off %lu ms\n", t1 - t0, t2 - t1, millis() - t2);
+    railsIdle();
+    Log.printf("[epd] on %u ms, draw %u ms, off %u ms\n", (unsigned)(t1 - t0), (unsigned)(t2 - t1), (unsigned)(millis() - t2));
 }
 
-void Display::updateAll(Refresh mode) {
-    EpdRect full = { .x = 0, .y = 0, .width = width(), .height = height() };
-    update(full, mode);
-}
-
-void Display::setAllWhite() { epd_hl_set_all_white(&hl_); }
 
 void Display::clear() {
-    epd_poweron();
+    railsOn();
     for (int i = 0; i < 6; i++) epd_push_pixels(epd_full_screen(), 12, 0);
     for (int i = 0; i < 6; i++) epd_push_pixels(epd_full_screen(), 12, 1);
     epd_push_pixels(epd_full_screen(), 12, 2);
-    epd_poweroff();
+    railsIdle();
     partials_ = 0;
 }
 
@@ -114,33 +103,40 @@ void Display::fullClean() {
     if (keep) memcpy(keep, framebuffer(), n);
     clear();
     epd_hl_set_all_white(&hl_);
-    epd_poweron();
+    railsOn();
     epd_hl_update_screen(&hl_, MODE_GC16, (int)lastTemp_);
-    epd_poweroff();
+    railsIdle();
     if (keep) { memcpy(framebuffer(), keep, n); free(keep); }
-    epd_poweron();
+    railsOn();
     epd_hl_update_screen(&hl_, MODE_GC16, (int)lastTemp_);
-    epd_poweroff();
+    railsIdle();
     partials_ = 0;
 }
 
-void Display::powerOff() { epd_poweroff(); }
+// Panel supply. Bringing the rails up costs about 36 ms, which every update used to pay. They now stay up for a
+// second after an update, so updates that follow each other (typing, paging, a press and the page it opens) skip it.
+void Display::railsOn() { if (!powered_) { epd_poweron(); powered_ = true; } }
+void Display::railsIdle() { lastUseMs_ = millis(); }
+void Display::tick() { if (powered_ && millis() - lastUseMs_ > 1000) powerOff(); }
+void Display::powerOff() { if (powered_) { epd_poweroff(); powered_ = false; } }
 }
 
 namespace adrn {
 void Display::dumpFramebuffer() {
     const uint8_t *fb = framebuffer();
     int w = epd_width(), h = epd_height();
+    Serial.setTxTimeoutMs(250);                      // half a megabyte of text: wait for the reader, do not drop
     Log.printf("\nFBDUMP %d %d %d\n", w, h, landscape_ ? 1 : 0);
     static const char HEXD[] = "0123456789abcdef";
-    char line[w + 1];
+    char line[w + 2];
     for (int y = 0; y < h; y++) {
         const uint8_t *row = fb + (size_t)y * (w / 2);
         for (int x = 0; x < w / 2; x++) { line[2 * x] = HEXD[row[x] & 0xF]; line[2 * x + 1] = HEXD[row[x] >> 4]; }
-        line[w] = 0; Log.println(line);
+        line[w] = '\n'; line[w + 1] = 0; Serial.write((const uint8_t *)line, w + 1);   // row and newline in one write, and not into the log buffer: another task's log line cannot split it
         if ((y & 31) == 31) delay(1);
     }
     Log.println("FBEND");
+    Serial.setTxTimeoutMs(5);
 }
 bool Display::landscapeSetting() { Preferences p; bool v = false; if (p.begin("adrn", true)) { v = p.getBool("landscape", false); p.end(); } return v; }
 void Display::setLandscape(bool on) { Preferences p; if (p.begin("adrn", false)) { p.putBool("landscape", on); p.end(); } }

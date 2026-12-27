@@ -94,9 +94,12 @@ void LvglPort::flush(lv_disp_drv_t *drv, const lv_area_t *a, lv_color_t *px) {
                 // small changes (buttons, status) use the quick one
                 float frac = (float)r.width * r.height / ((float)W * H);
                 if (!explicit_ && mode == Refresh::Normal && frac > 0.60f) mode = Refresh::Clean;
+                // A pressed button, a switch, the clock, a notice: the black-and-white waveform takes about 86 ms
+                // where the grey one takes 300 ms, whatever the size. Edges are a little rougher until the next page.
+                else if (!explicit_ && mode == Refresh::Normal && frac < 0.20f) mode = Refresh::Fast;
                 display.update(r, mode);
                 lastMs_ = millis() - t0;
-                Log.printf("[ui] refresh %dx%d %s in %lu ms\n", r.width, r.height, mode == Refresh::Clean ? "clean" : mode == Refresh::Fast ? "fast" : "normal", lastMs_);
+                Log.printf("[ui] refresh %dx%d %s in %u ms\n", r.width, r.height, mode == Refresh::Clean ? "clean" : mode == Refresh::Fast ? "fast" : "normal", (unsigned)lastMs_);
             }
             flushes_++;
             lastUpdateAt_ = millis();
@@ -121,7 +124,14 @@ void LvglPort::pushPending() {
     next_ = display.policy(); resetBox(); pending_ = false;
 }
 
+void LvglPort::flushNow(bool clean) {
+    if (clean) cleanPending_ = true;
+    lv_refr_now(nullptr);
+    if (pending_) pushPending();
+}
+
 void LvglPort::tick() {
+    display.tick();
     if (pending_ && !display.held() && millis() - lastUpdateAt_ >= coalesceMs_ && !touch.isDown()) pushPending();
 }
 

@@ -23,6 +23,7 @@ private:
     friend class KbClientCb;
     friend void bleNotify(void *, uint8_t *, size_t, bool);
     bool connectTo(const String &addr);
+    static void reconnectTask(void *arg);
     void ensureStack();
     void handleReport(const uint8_t *d, size_t n);
     volatile bool connected_ = false;

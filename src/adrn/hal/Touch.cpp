@@ -3,13 +3,18 @@
 #include <Wire.h>
 #include "board_pins.h"
 #include "Display.h"
+#include "Buttons.h"
 
 namespace adrn {
 Touch touch;
 
 bool Touch::begin() {
     drv_.setPins(PIN_TOUCH_RST, PIN_TOUCH_INT);
-    ok_ = drv_.begin(Wire, GT911_SLAVE_ADDRESS_L, PIN_I2C_SDA, PIN_I2C_SCL);
+    // the driver reads the chip ID 38 ms after its reset pulse, and the GT911 is not always ready by then
+    for (int i = 0; i < 5 && !ok_; i++) {
+        ok_ = drv_.begin(Wire, GT911_SLAVE_ADDRESS_L, PIN_I2C_SDA, PIN_I2C_SCL);
+        if (!ok_) { Log.printf("[touch] no answer, attempt %d\n", i + 1); delay(100); }
+    }
     if (!ok_) return false;
     drv_.setInterruptMode(LOW_LEVEL_QUERY);
     q_ = xQueueCreate(32, sizeof(TouchEvent));
@@ -49,6 +54,7 @@ void Touch::task() {
             Log.printf("[touch] up %d,%d\n", (int)lastX_, (int)lastY_);
         }
         down_ = nowDown; wasDown = nowDown;
+        buttons.sample();
         vTaskDelay(pdMS_TO_TICKS(nowDown ? 12 : 20));
     }
 }

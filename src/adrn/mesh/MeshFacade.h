@@ -7,7 +7,6 @@ namespace adrn {
 struct NodeView { String key, name, sub, detail; time_t lastHeard = 0; uint8_t type = 1; };   // type: 1 chat, 2 repeater, 3 room, 4 sensor
 struct MsgView { time_t when = 0; String thread, sender, text; bool outgoing = false, acked = false, channel = false; uint8_t hops = 0; };
 struct ThreadView { String key, title; bool channel; unsigned count; };
-uint8_t meshProto();                               // always 0 (MeshCore)
 const char *meshProtoName();
 void meshBegin(std::function<void(const MsgView &)> onMessage);
 void meshTick();
@@ -18,6 +17,7 @@ std::vector<NodeView> meshNodes();
 bool meshSend(const String &text, const String &thread);   // thread: "#<channel>" or node key
 bool meshAnnounce(bool flood);
 unsigned meshUnread(); void meshMarkRead();
+void meshFlush();                                  // contacts still only in memory go to the card (before sleep)
 String meshDefaultThread();
 void meshClearMessages(); void meshClearNodes();
 }

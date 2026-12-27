@@ -1,6 +1,5 @@
 #include "AdrnKeyboard.h"
 #include "Shell.h"
-#include "Keyboard.h"
 #include "LvglPort.h"
 #include "../hal/Display.h"
 #include "dict_en.h"
@@ -97,14 +96,6 @@ static void learnWord(const String &w) {
     userWords.push_back(lw);
     if (!SD.exists("/adrn/dict")) SD.mkdir("/adrn/dict");
     File f = SD.open("/adrn/dict/user.txt", FILE_APPEND); if (f) { f.println(lw); f.close(); }
-}
-void AdrnKeyboard::learnFromText(const char *text) {
-    loadUserWords();
-    String cur;
-    for (const char *p = text;; p++) {
-        if (*p && isalpha((unsigned char)*p)) cur += *p;
-        else { if (cur.length()) learnWord(cur); cur = ""; if (!*p) break; }
-    }
 }
 
 // current word before the cursor
@@ -265,6 +256,12 @@ static void kbEvent(lv_event_t *e) {
 static bool compactKb() { return shell.frameHeight() < 700; }
 int AdrnKeyboard::keysHeight() { return compactKb() ? 250 : 440; }
 int AdrnKeyboard::height() { return compactKb() ? keysHeight() : 60 + keysHeight(); }
+// The keyboard box is a child of the page: when the page is cleaned first, the box is already gone.
+static void forgetKeyboard(lv_event_t *e) {
+    if (lv_event_get_target(e) != box) return;
+    box = kb = bar = nullptr; ta = nullptr; doneCb = nullptr;
+    for (auto &b : sugBtn) b = nullptr;
+}
 lv_obj_t *AdrnKeyboard::create(lv_obj_t *parent, lv_obj_t *textarea, int frameWidth, int contentPad, std::function<void(bool)> done) {
     destroy();
     loadUserWords();
@@ -316,6 +313,7 @@ lv_obj_t *AdrnKeyboard::create(lv_obj_t *parent, lv_obj_t *textarea, int frameWi
     lv_obj_add_event_cb(kb, kbEvent, LV_EVENT_ALL, nullptr);
     lv_obj_set_style_anim_time(ta, 0, LV_PART_CURSOR);
     lv_textarea_set_password_show_time(ta, 0);
+    lv_obj_add_event_cb(box, forgetKeyboard, LV_EVENT_DELETE, nullptr);
     applyAutoShift();
     updateSuggestions();
     return box;
@@ -323,7 +321,7 @@ lv_obj_t *AdrnKeyboard::create(lv_obj_t *parent, lv_obj_t *textarea, int frameWi
 
 void AdrnKeyboard::destroy() {
     closeAlt();
-    if (box) { lv_obj_del(box); }
+    if (box) { lv_obj_t *b = box; box = nullptr; lv_obj_del(b); }
     box = kb = bar = nullptr; ta = nullptr; doneCb = nullptr;
     for (auto &b : sugBtn) b = nullptr;
 }

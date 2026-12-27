@@ -1,7 +1,7 @@
-# ADRN
+# ADRN by Pentapod
 
-Firmware for the LilyGO T5 E-Paper S3 Pro: an e-book reader, MeshCore mesh
-messenger, notes pad, network monitor and file server on a 4.7" e-paper panel.
+Free and open-source firmware from [Pentapod](https://pentapod.io) for the LilyGO T5 E-Paper S3 Pro: an e-book reader, MeshCore mesh
+messenger, notes pad and file server on a 4.7" e-paper panel.
 
 ## Features
 
@@ -14,12 +14,11 @@ messenger, notes pad, network monitor and file server on a 4.7" e-paper panel.
 - **Files**: browse the whole card, open, rename, move, delete, create folders,
   unmount, format.
 - **Display**: show pictures (JPEG, PNG, BMP) full screen.
-- **Monitor**: ping and HTTP checks with toasts when a host goes down or returns.
 - **Dashboard**: clock, battery, weather and status at a glance, with a
   low-power timer mode that wakes, redraws and sleeps.
 - **Network**: Wi-Fi networks, a setup hotspot, Bluetooth keyboard pairing.
 - **Share**: time-limited download links for files on the card.
-- **Web UI**: file manager, text drop, screen capture, logs, monitor and
+- **Web UI**: file manager, text drop, screen capture, logs and
   settings in the browser, protected by digest authentication.
 - **Settings**: backlight, idle switch-off, time zone, date and time, landscape
   or portrait, battery and sleep (idle deep sleep, wake on touch), settings
@@ -92,7 +91,6 @@ All endpoints need digest authentication unless the page is a share link.
 | `/api/list`, `/api/upload`, `/api/download`, `/api/delete`, `/api/mkdir` | files |
 | `/api/text` | drop text onto the device |
 | `/api/screen.png` | screen capture |
-| `/api/monitor`, `/api/monitor/add`, `/api/monitor/del`, `/api/monitor/run` | monitor checks |
 | `/api/mesh`, `/api/mesh/send` | mesh messages |
 | `/api/share`, `/api/shares`, `/api/unshare`, `/s/<token>` | share links |
 | `/api/settings` | export or import all settings |
@@ -129,11 +127,19 @@ Type a letter on the serial monitor at 115200 baud (full list in the developer g
   upload and for the on-device update check;
 - `adrn-<version>-full.bin`: bootloader, partition table and application
   merged, for a fresh chip at offset 0;
-- `release.json`: version, file name, SHA-256 and notes.
+- `release.json`: version, file name, SHA-256, signature and notes.
 
-Put `release.json` and the application image on any HTTPS host, enter the
-address of `release.json` under Settings, then "Check for firmware update"
-downloads, verifies the SHA-256 and installs it.
+Put `release.json` and the application image side by side on any HTTPS
+host, enter the address of `release.json` under Settings, then "Check for
+firmware update" downloads the image, verifies the SHA-256 and the
+signature, and installs it. Plain http addresses are refused.
+
+Images are signed with Ed25519. `tools/sign.py keygen` creates
+`signing_key.pem` (git-ignored; keep it private and keep a copy) and writes
+its public half to `src/adrn/update_key.h`, which is compiled into the
+firmware. `tools/release.sh` signs the image when the key is present. A
+device accepts only updates signed with the key its firmware was built
+with; the web UI's firmware upload and esptool are not restricted.
 
 To flash a blank board:
 
@@ -159,3 +165,11 @@ esptool.py --chip esp32s3 write_flash 0x0 releases/<version>/adrn-<version>-full
 - `lib/`        vendored libraries (epdiy, LVGL, RadioLib, SensorLib, XPowersLib, BQ27220, TinyGPSPlus, JPEGDEC)
 - `boards/`     PlatformIO board definition
 - `tools/`      build helpers and the release script
+
+## Licence
+
+ADRN is free and open source, released by Pentapod (pentapod.io) under the
+MIT licence: see [LICENSE](LICENSE). The libraries in `lib/` keep their own
+licences, which are in their folders; epdiy is LGPL-3.0, TinyGPSPlus is
+LGPL-2.1, JPEGDEC is Apache-2.0, and LVGL, RadioLib, SensorLib and XPowersLib
+are MIT.

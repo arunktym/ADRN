@@ -1,6 +1,7 @@
 // First-stage apps: System status, Settings and placeholders for the rest.
 #include <vector>
 #include "Apps.h"
+#include "../brand.h"
 #include <Preferences.h>
 #include "../hal/Storage.h"
 #include "../hal/Sleep.h"
@@ -10,6 +11,10 @@
 #include <mbedtls/sha256.h>
 #include <esp_ota_ops.h>
 #include <Update.h>
+#include "../update_key.h"
+extern "C" {
+#include <ed_25519.h>
+}
 #include "../net/Https.h"
 #include "../net/WebService.h"
 #include "../hal/Log.h"
@@ -73,9 +78,9 @@ lv_obj_t *buildStatus(lv_obj_t *parent, lv_event_cb_t back) {
     struct tm t; time_t now = time(nullptr); gmtime_r(&now, &t);
     snprintf(b, sizeof b, "%04d-%02d-%02d %02d:%02d UTC %s", t.tm_year + 1900, t.tm_mon + 1, t.tm_mday, t.tm_hour, t.tm_min, rtc.valid() ? "" : "(unset)"); row(list, "Clock", b);
     if (s.sd) snprintf(b, sizeof b, "%llu / %llu MB used", storage.usedMB(), storage.totalMB()); else strcpy(b, "no card"); row(list, "SD card", b);
-    if (s.lora) snprintf(b, sizeof b, "%.3f MHz SF%u BW%.0f, rx %u tx %u", radio.params().freqMHz, radio.params().sf, radio.params().bwKHz, radio.rxCount(), radio.txCount()); else strcpy(b, "not found"); row(list, "LoRa", b);
+    if (s.lora) snprintf(b, sizeof b, "%.3f MHz SF%u BW%.0f, rx %u tx %u", radio.params().freqMHz, radio.params().sf, radio.params().bwKHz, radio.rxCount(), radio.txCount()); else strcpy(b, board.loraOn() ? "not found" : "off"); row(list, "LoRa", b);
     GpsFix f = gps.fix();
-    if (!s.gps) strcpy(b, "not found"); else if (f.valid) snprintf(b, sizeof b, "%s fix, %u sats, hdop %.1f", gps.module(), f.sats, f.hdop); else snprintf(b, sizeof b, "%s, %u sats, searching", gps.module(), f.sats); row(list, "GPS", b);
+    if (!s.gps) strcpy(b, gps.enabled() ? "not found" : "off"); else if (f.valid) snprintf(b, sizeof b, "%s fix, %u sats, hdop %.1f", gps.module(), f.sats, f.hdop); else snprintf(b, sizeof b, "%s, %u sats, searching", gps.module(), f.sats); row(list, "GPS", b);
     snprintf(b, sizeof b, "%s", WiFi.status() == WL_CONNECTED ? WiFi.localIP().toString().c_str() : "off"); row(list, "Wi-Fi", b);
     snprintf(b, sizeof b, "heap %u KB, psram %u KB free", ESP.getFreeHeap() / 1024, ESP.getFreePsram() / 1024); row(list, "Memory", b);
     snprintf(b, sizeof b, "%u flushes, up %lu s", lvport.flushes(), millis() / 1000); row(list, "UI", b);
@@ -87,18 +92,20 @@ static lv_obj_t *buildSettings(lv_obj_t *parent);
 static void settingsBack(lv_event_t *) { lv_obj_clean(shell.content()); buildSettings(shell.content()); lvport.setRefresh(Refresh::Clean); }
 static void lightCb(lv_event_t *e) { frontlight.set(lv_slider_get_value(lv_event_get_target(e))); }
 static void cleanCb(lv_event_t *) { lvport.requestFullClean(); }
-static void sleepCb(lv_event_t *) { shell.toast("Sleeping. Press BOOT or touch to wake."); lv_timer_handler(); delay(1500); sleeper.deep(0, true); }
 static void modeCb(lv_event_t *e) {
     uint16_t i = lv_dropdown_get_selected(lv_event_get_target(e));
     display.setPolicy(i == 0 ? Refresh::Normal : i == 1 ? Refresh::Fast : Refresh::Clean);
 }
 
 static lv_obj_t *buildSettings(lv_obj_t *parent);
-static void settingsRebuild() { lv_obj_clean(shell.content()); buildSettings(shell.content()); lvport.setRefresh(Refresh::Clean); }
 static const char *offName(uint16_t s) { return s == 0 ? "never" : s == 30 ? "30 s" : s == 120 ? "2 min" : s == 600 ? "10 min" : "30 min"; }
 
 // ---- power prefs, settings backup, firmware update ----
 uint16_t g_idleSleepMin = 0; bool g_wakeTouch = true;
+void sleepNow() {
+    Shell::showOffScreen("Sleeping", g_wakeTouch ? "Press BOOT or touch the screen to wake." : "Press BOOT to wake.");
+    sleeper.deep(0, g_wakeTouch);
+}
 void loadPowerPrefs() { Preferences p; if (p.begin("adrn", true)) { g_idleSleepMin = p.getUShort("idle_sleep", 0); g_wakeTouch = p.getBool("wake_touch", true); p.end(); } }
 static void savePowerPrefs() { Preferences p; if (p.begin("adrn", false)) { p.putUShort("idle_sleep", g_idleSleepMin); p.putBool("wake_touch", g_wakeTouch); p.end(); } }
 static const char *BACKUP_PATH = "/adrn/settings-backup.txt";
@@ -122,12 +129,15 @@ static void batteryPopup() {
     uiToggle(body, "Wake on touch", g_wakeTouch, [](lv_event_t *e) { g_wakeTouch = lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED); savePowerPrefs(); });
     uiButton(body, LV_SYMBOL_CLOSE "  Power off (PWR key turns it on)", [](lv_event_t *) {
         Shell::closePopup();
-        if (power.last().usb) { shell.toast("Unplug USB first: on USB power the board cannot switch off", 5000); return; }
-        shell.toast("Powering off. Hold the PWR key to start again.", 2000); lv_timer_handler(); lvport.tick(); delay(2200);
+        // USB keeps the board powered whatever the charger does: sleep without touch wake is as far off as it goes
+        if (power.read().usb || !power.chargerOk()) { Shell::showOffScreen("Switched off", "Press BOOT to start."); sleeper.deep(0, false); }
+        Shell::showOffScreen("Powered off", "Hold the PWR key to start.");
         display.powerOff();
-        if (!power.powerOff()) shell.toast("Charger did not accept the power-off", 4000);
+        sleeper.flush(); storage.end();             // an open note, contacts, and a clean card before the power goes
+        if (power.powerOff()) delay(3000);          // the battery path opens and the board loses power here
+        sleeper.deep(0, false);                     // still running (USB just plugged in, charger refused): sleep, BOOT wakes
     });
-    uiButton(body, LV_SYMBOL_POWER "  Deep sleep now", [](lv_event_t *) { Shell::closePopup(); shell.toast(g_wakeTouch ? "Sleeping. Press BOOT or touch to wake." : "Sleeping. Press BOOT to wake."); lv_timer_handler(); delay(1500); sleeper.deep(0, g_wakeTouch); });
+    uiButton(body, LV_SYMBOL_POWER "  Deep sleep now", [](lv_event_t *) { Shell::closePopup(); sleepNow(); });
 }
 
 static bool backupToCard() {
@@ -149,29 +159,52 @@ static String jsonField(const String &j, const char *key) {
 }
 static int verNum(const String &v) { int a = 0, b = 0, c = 0; sscanf(v.c_str(), "%d.%d.%d", &a, &b, &c); return a * 10000 + b * 100 + c; }
 static String updateUrl() { Preferences p; String u; if (p.begin("adrn", true)) { u = p.getString("upd_url", ""); p.end(); } return u; }
-static String updFile, updVer, updSha;
+static String updFile, updVer, updSha, updSig;
+static bool signingKeySet() { for (uint8_t b : UPDATE_PUBKEY) if (b) return true; return false; }
+static bool unhexN(const String &s, uint8_t *out, size_t n) {
+    if (s.length() != n * 2) return false;
+    for (size_t i = 0; i < n; i++) { char b[3] = { s[2 * i], s[2 * i + 1], 0 }; char *e; out[i] = strtoul(b, &e, 16); if (*e) return false; }
+    return true;
+}
 static void installUpdate() {
-    Shell::closePopup(); shell.toast("Downloading firmware, please wait...", 60000); lv_timer_handler(); lvport.tick();
+    Shell::closePopup(); shell.toast("Downloading firmware, please wait...", 60000); lvport.flushNow(false);
     HttpsResult r = httpsGet(updFile, 4 * 1024 * 1024, 180000);
     if (r.status != 200 || r.body.length() < 100000) { shell.toast(("Download failed: " + (r.error.isEmpty() ? String(r.status) : r.error)).c_str(), 6000); return; }
-    if (updSha.length() == 64) {
+    {   // the checksum is required: without one a damaged or swapped file would be installed
         unsigned char h[32]; mbedtls_sha256((const unsigned char *)r.body.c_str(), r.body.length(), h, 0);
         char hex[65]; for (int i = 0; i < 32; i++) sprintf(hex + i * 2, "%02x", h[i]); hex[64] = 0;
         if (!updSha.equalsIgnoreCase(hex)) { shell.toast("Checksum does not match, update refused", 6000); Log.printf("[upd] sha256 %s expected %s\n", hex, updSha.c_str()); return; }
     }
-    shell.toast("Installing...", 60000); lv_timer_handler(); lvport.tick();
+    if (signingKeySet()) {   // the checksum comes from the same server as the image; the signature proves who built it
+        uint8_t sig[64];
+        if (!unhexN(updSig, sig, 64) || !ed25519_verify(sig, (const unsigned char *)r.body.c_str(), r.body.length(), UPDATE_PUBKEY)) {
+            shell.toast("Signature does not verify, update refused", 6000); Log.println("[upd] bad or missing signature"); return;
+        }
+        Log.println("[upd] signature ok");
+        // The signature covers the image, not release.json. The image carries its own version: an old signed image
+        // offered under a newer version number is refused here.
+        const uint8_t *img = (const uint8_t *)r.body.c_str(); char inside[33] = "";
+        if (r.body.length() > 0x60 && img[0x20] == 0x32 && img[0x21] == 0x54 && img[0x22] == 0xCD && img[0x23] == 0xAB) { memcpy(inside, img + 0x30, 32); inside[32] = 0; }
+        if (verNum(inside) <= verNum(esp_ota_get_app_description()->version)) { shell.toast("The image is not newer than the installed firmware, update refused", 6000); Log.printf("[upd] image version '%s' not newer\n", inside); return; }
+    }
+    shell.toast("Installing...", 60000); lvport.flushNow(false);
     if (!Update.begin(r.body.length()) || Update.write((uint8_t *)r.body.c_str(), r.body.length()) != r.body.length() || !Update.end(true)) { shell.toast((String("Install failed: ") + Update.errorString()).c_str(), 6000); return; }
-    Log.printf("[upd] installed %s, restarting\n", updVer.c_str()); shell.toast("Updated. Restarting...", 5000); lv_timer_handler(); lvport.tick(); delay(1500); ESP.restart();
+    Log.printf("[upd] installed %s, restarting\n", updVer.c_str()); shell.toast("Updated. Restarting...", 5000); lvport.flushNow(false); delay(1500); ESP.restart();
 }
 static void checkUpdate() {
     String url = updateUrl(); if (url.isEmpty()) { shell.toast("Set the update URL first (the release.json address)", 5000); return; }
+    if (!url.startsWith("https://")) { shell.toast("The update URL must start with https://", 6000); return; }   // over plain http anyone on the network could substitute the firmware and its checksum
     if (!wifi.connected()) { shell.toast("Connect to Wi-Fi first"); return; }
-    shell.toast("Checking for updates...", 15000); lv_timer_handler(); lvport.tick();
+    shell.toast("Checking for updates...", 15000); lvport.flushNow(false);
     HttpsResult r = httpsGet(url, 8192, 20000);
     if (r.status != 200) { shell.toast(("Could not read the release file: " + (r.error.isEmpty() ? String(r.status) : r.error)).c_str(), 6000); return; }
-    updVer = jsonField(r.body, "version"); updFile = jsonField(r.body, "file"); updSha = jsonField(r.body, "sha256"); String notes = jsonField(r.body, "notes");
+    updVer = jsonField(r.body, "version"); updFile = jsonField(r.body, "file"); updSha = jsonField(r.body, "sha256"); updSig = jsonField(r.body, "sig"); String notes = jsonField(r.body, "notes");
     const char *cur = esp_ota_get_app_description()->version;
     if (updVer.isEmpty() || updFile.isEmpty()) { shell.toast("Release file has no version or file entry", 5000); return; }
+    if (updSha.length() != 64) { shell.toast("Release file has no SHA-256 checksum, update refused", 6000); return; }
+    if (updFile.indexOf("://") < 0) updFile = url.substring(0, url.lastIndexOf('/') + 1) + updFile;   // release.sh writes a bare file name: it sits next to release.json
+    if (!updFile.startsWith("https://")) { shell.toast("Firmware address is not https, update refused", 6000); return; }
+    if (signingKeySet() && updSig.length() != 128) { shell.toast("Release is not signed, update refused", 6000); return; }
     if (verNum(updVer) <= verNum(cur)) { shell.toast((String("Up to date (") + cur + ")").c_str(), 4000); return; }
     lv_obj_t *body = Shell::popup("Update available", 640); lv_obj_set_flex_flow(body, LV_FLEX_FLOW_COLUMN); lv_obj_set_style_pad_row(body, 12, 0);
     char t[160]; snprintf(t, sizeof t, "Installed %s, available %s", cur, updVer.c_str()); uiText(body, t);
@@ -219,7 +252,7 @@ void sdCardPopup() {
     uiButton(body, LV_SYMBOL_WARNING "  Format card (erases everything)", [](lv_event_t *e) {
         static uint32_t armed = 0;
         if (millis() - armed < 6000) {
-            armed = 0; Shell::closePopup(); shell.toast("Formatting, please wait...", 20000); lv_timer_handler(); lvport.tick(); delay(300);
+            armed = 0; Shell::closePopup(); shell.toast("Formatting, please wait...", 20000); lvport.flushNow(false); delay(300);
             bool ok = storage.format();
             shell.toast(ok ? "Card formatted" : "Format failed", 4000); sdCardPopup();
         } else { armed = millis(); lv_label_set_text(lv_obj_get_child(lv_event_get_target(e), 0), LV_SYMBOL_WARNING "  Tap again within 6 s to format"); shell.toast("This erases all books, notes and pictures"); }
@@ -244,7 +277,7 @@ static lv_obj_t *buildSettings(lv_obj_t *parent) {
     uiButton(list, LV_SYMBOL_REFRESH "  Clean screen now", cleanCb);
     uiButton(list, LV_SYMBOL_IMAGE "  Calibrate screen edges", [](lv_event_t *) { buildCalibrate(nullptr); });
 
-    uiToggle(list, "Landscape (restarts)", display.landscape(), [](lv_event_t *e) { bool on = lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED); Display::setLandscape(on); shell.toast("Restarting in the new orientation..."); lv_timer_handler(); lvport.tick(); delay(1200); ESP.restart(); });
+    uiToggle(list, "Landscape (restarts)", display.landscape(), [](lv_event_t *e) { bool on = lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED); Display::setLandscape(on); shell.toast("Restarting in the new orientation..."); lvport.flushNow(false); delay(1200); ESP.restart(); });
 
     l = lv_label_create(list); lv_label_set_text(l, "Storage"); lv_obj_set_style_text_font(l, &lv_font_montserrat_18, 0);
     if (storage.mounted()) snprintf(b, sizeof b, LV_SYMBOL_SD_CARD "  Memory card: %llu of %llu MB used", storage.usedMB(), storage.totalMB()); else strcpy(b, LV_SYMBOL_SD_CARD "  Memory card: not mounted");
@@ -278,12 +311,13 @@ static lv_obj_t *buildSettings(lv_obj_t *parent) {
     uiButton(list, LV_SYMBOL_SAVE "  Back up settings to the card", [](lv_event_t *) { shell.toast(backupToCard() ? "Settings saved to /adrn/settings-backup.txt" : "Backup failed (card?)", 4000); });
     uiButton(list, LV_SYMBOL_UPLOAD "  Restore settings from the card", [](lv_event_t *e) {
         static uint32_t armed = 0;
-        if (millis() - armed < 5000) { armed = 0; if (!SD.exists(BACKUP_PATH)) { shell.toast("No backup on the card"); return; } shell.toast("Restoring and restarting...", 5000); lv_timer_handler(); lvport.tick(); if (restoreFromCard()) { delay(800); ESP.restart(); } else shell.toast("Backup file not valid", 4000); }
+        if (millis() - armed < 5000) { armed = 0; if (!SD.exists(BACKUP_PATH)) { shell.toast("No backup on the card"); return; } shell.toast("Restoring and restarting...", 5000); lvport.flushNow(false); if (restoreFromCard()) { delay(800); ESP.restart(); } else shell.toast("Backup file not valid", 4000); }
         else { armed = millis(); lv_label_set_text(lv_obj_get_child(lv_event_get_target(e), 0), LV_SYMBOL_WARNING "  Tap again within 5 s to restore"); }
     });
     { snprintf(b, sizeof b, LV_SYMBOL_DOWNLOAD "  Firmware update (%s)", String(esp_ota_get_app_description()->version).substring(0, 5).c_str()); uiButton(list, b, [](lv_event_t *) { checkUpdate(); });
-      uiButton(list, LV_SYMBOL_EDIT "  Update URL", [](lv_event_t *) { promptText(shell.content(), "Address of release.json", updateUrl().c_str(), false, [](const String &v) { String u = v; u.trim(); Preferences p; if (p.begin("adrn", false)) { p.putString("upd_url", u); p.end(); } settingsBack(nullptr); }); }); }
-    uiButton(list, LV_SYMBOL_REFRESH "  Restart", [](lv_event_t *) { shell.toast("Restarting..."); lv_timer_handler(); delay(500); ESP.restart(); });
+      uiButton(list, LV_SYMBOL_EDIT "  Update URL", [](lv_event_t *) { promptText(shell.content(), "Address of release.json", updateUrl().c_str(), false, [](const String &v) { String u = v; u.trim(); if (!promptCancelled()) { Preferences p; if (p.begin("adrn", false)) { p.putString("upd_url", u); p.end(); } } settingsBack(nullptr); }); }); }
+    { char about[160]; snprintf(about, sizeof about, ADRN_BRAND_LINE "\nVersion %s   Free and open source (MIT licence)\n" ADRN_BRAND_SITE, esp_ota_get_app_description()->version); uiText(list, about); }
+    uiButton(list, LV_SYMBOL_REFRESH "  Restart", [](lv_event_t *) { shell.toast("Restarting..."); lvport.flushNow(false); delay(500); ESP.restart(); });
     return list;
 }
 
@@ -292,19 +326,10 @@ static lv_obj_t *buildCalibrate(lv_obj_t *) {
     return nullptr;
 }
 
-static lv_obj_t *buildSoon(lv_obj_t *parent, const char *what) {
-    Shell::makeHeader(parent, what);
-    lv_obj_t *l = lv_label_create(parent);
-    lv_label_set_text_fmt(l, "%s arrives in a later step.", what);
-    lv_obj_align(l, LV_ALIGN_CENTER, 0, 0);
-    return l;
-}
-
 void registerBuiltinApps() {
     loadPowerPrefs();
     registerReaderApp();
     registerMeshApp();
-    registerMonitorApp();
     registerDashboardApp();
     registerNotesApp();
     registerNetworkApp();

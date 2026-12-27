@@ -1,5 +1,6 @@
 #include <vector>
 #include "Shell.h"
+#include "../brand.h"
 #include "AdrnKeyboard.h"
 #include "QuickPanel.h"
 #include "LvglPort.h"
@@ -97,6 +98,8 @@ void Shell::showSplash(const char *version) {
     lv_obj_set_style_text_font(t, &lv_font_montserrat_32, 0); lv_obj_set_style_text_letter_space(t, 8, 0);
     lv_obj_t *v = lv_label_create(box); lv_label_set_text(v, version);
     lv_obj_set_style_text_font(v, &lv_font_montserrat_16, 0); lv_obj_set_style_text_letter_space(v, 2, 0); lv_obj_set_style_text_color(v, lv_color_make(90, 90, 90), 0);
+    lv_obj_t *by = lv_label_create(box); lv_label_set_text(by, "by " ADRN_BRAND_COMPANY "\n" ADRN_BRAND_SITE);
+    lv_obj_set_style_text_font(by, &lv_font_montserrat_16, 0); lv_obj_set_style_text_align(by, LV_TEXT_ALIGN_CENTER, 0); lv_obj_set_style_text_color(by, lv_color_make(90, 90, 90), 0);
     lv_obj_center(box);
 }
 
@@ -162,6 +165,7 @@ lv_obj_t *Shell::makeHeader(lv_obj_t *parent, const char *title, lv_event_cb_t b
 }
 
 void Shell::refreshStatus() {
+    if (!lblClock_) return;                          // first start: the calibration page runs before the status bar exists
     time_t now = time(nullptr); struct tm t; localtime_r(&now, &t);
     char buf[32];
     if (t.tm_year + 1900 >= 2025) snprintf(buf, sizeof buf, "%02d:%02d", t.tm_hour, t.tm_min); else strcpy(buf, "--:--");
@@ -174,6 +178,27 @@ void Shell::refreshStatus() {
 
     snprintf(buf, sizeof buf, "%s%s%s", WiFi.status() == WL_CONNECTED ? LV_SYMBOL_WIFI " " : "", radio.ok() ? LV_SYMBOL_BLUETOOTH " " : "", gps.fix().valid ? LV_SYMBOL_GPS : "");
     if (strcmp(lv_label_get_text(lblLink_), buf)) lv_label_set_text(lblLink_, buf);
+}
+
+void Shell::showOffScreen(const char *title, const char *hint) {
+    if (lvport.paused()) return;                    // a picture is on the panel: it stays
+    lv_obj_t *s = lv_obj_create(lv_layer_sys());    // above popups, toasts and the quick panel
+    lv_obj_remove_style_all(s);
+    lv_obj_set_size(s, lv_pct(100), lv_pct(100));
+    lv_obj_set_style_bg_color(s, lv_color_white(), 0); lv_obj_set_style_bg_opa(s, LV_OPA_COVER, 0);
+    lv_obj_clear_flag(s, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_flex_flow(s, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(s, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_row(s, 22, 0); lv_obj_set_style_pad_hor(s, 40, 0);
+    makeMark(s, 96);
+    lv_obj_t *t = lv_label_create(s); lv_label_set_text(t, title);
+    lv_obj_set_style_text_font(t, &lv_font_montserrat_28, 0); lv_obj_set_style_text_color(t, lv_color_black(), 0);
+    lv_obj_t *h = lv_label_create(s); lv_label_set_text(h, hint);
+    lv_obj_set_width(h, lv_pct(100)); lv_label_set_long_mode(h, LV_LABEL_LONG_WRAP); lv_obj_set_style_text_align(h, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_text_font(h, &lv_font_montserrat_18, 0); lv_obj_set_style_text_color(h, lv_color_make(60, 60, 60), 0);
+    lv_obj_t *by = lv_label_create(s); lv_label_set_text(by, ADRN_BRAND_LINE "   " ADRN_BRAND_SITE);
+    lv_obj_set_style_text_font(by, &lv_font_montserrat_14, 0); lv_obj_set_style_text_color(by, lv_color_make(90, 90, 90), 0);
+    lvport.flushNow(true);
 }
 
 void Shell::toast(const char *msg, uint32_t ms) {
@@ -191,6 +216,7 @@ void Shell::toast(const char *msg, uint32_t ms) {
 
 namespace adrn {
 static lv_obj_t *popupWin = nullptr, *popupBack = nullptr;
+bool Shell::popupOpen() { return popupWin != nullptr; }
 lv_obj_t *Shell::popup(const char *title, int height) {
     closePopup();
     int W = shell.frameWidth();

@@ -85,7 +85,7 @@ static lv_obj_t *buildShare(lv_obj_t *parent) {
         lv_obj_set_height(bt, 80); lv_obj_set_style_text_align(lv_obj_get_child(bt, 0), LV_TEXT_ALIGN_LEFT, 0); lv_obj_align(lv_obj_get_child(bt, 0), LV_ALIGN_LEFT_MID, 0, 0);
         lv_obj_set_user_data(bt, strdup(s.token.c_str()));
         lv_obj_add_event_cb(bt, [](lv_event_t *e) { free(lv_obj_get_user_data(lv_event_get_target(e))); }, LV_EVENT_DELETE, nullptr);
-        lv_obj_add_event_cb(bt, [](lv_event_t *e) { web.removeShare((const char *)lv_obj_get_user_data(lv_event_get_target(e))); shell.toast("Link revoked"); rebuild(); }, LV_EVENT_LONG_PRESSED, nullptr);
+        lv_obj_add_event_cb(bt, [](lv_event_t *e) { lv_indev_wait_release(lv_indev_get_act()); web.removeShare((const char *)lv_obj_get_user_data(lv_event_get_target(e))); shell.toast("Link revoked"); rebuild(); }, LV_EVENT_LONG_PRESSED, nullptr);
     }
     l = lv_label_create(col); lv_label_set_text(l, "Text share"); lv_obj_set_style_text_font(l, &lv_font_montserrat_18, 0);
     String t = web.sharedText();

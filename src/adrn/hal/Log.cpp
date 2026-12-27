@@ -2,8 +2,13 @@
 namespace adrn {
 LogTee Log;
 void LogTee::begin(size_t bytes) { if (buf_) return; buf_ = (char *)(psramFound() ? ps_malloc(bytes) : malloc(bytes)); if (buf_) cap_ = bytes; }
-size_t LogTee::write(uint8_t c) { if (buf_) { buf_[head_] = c; head_ = (head_ + 1) % cap_; if (!head_) wrapped_ = true; } return Serial.write(c); }
-size_t LogTee::write(const uint8_t *b, size_t n) { for (size_t i = 0; i < n; i++) { if (buf_) { buf_[head_] = b[i]; head_ = (head_ + 1) % cap_; if (!head_) wrapped_ = true; } } return Serial.write(b, n); }
+// Tasks on both cores log (touch, radio, main loop): the ring buffer index is guarded.
+static portMUX_TYPE logMux = portMUX_INITIALIZER_UNLOCKED;
+size_t LogTee::write(uint8_t c) { return write(&c, 1); }
+size_t LogTee::write(const uint8_t *b, size_t n) {
+    if (buf_) { portENTER_CRITICAL(&logMux); for (size_t i = 0; i < n; i++) { buf_[head_] = b[i]; head_ = (head_ + 1) % cap_; if (!head_) wrapped_ = true; } portEXIT_CRITICAL(&logMux); }
+    return Serial.write(b, n);
+}
 String LogTee::tail(size_t maxBytes) const {
     if (!buf_) return String();
     size_t avail = wrapped_ ? cap_ : head_; if (maxBytes > avail) maxBytes = avail;

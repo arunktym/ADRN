@@ -29,7 +29,7 @@ void Rtc::set(const struct tm &t) {
     valid_ = (t.tm_year + 1900) >= 2025;
 }
 // days-from-civil epoch conversion, independent of the TZ setting
-static time_t utcToEpoch(const struct tm &t) {
+time_t utcToEpoch(const struct tm &t) {
     int y = t.tm_year + 1900, m = t.tm_mon + 1, d = t.tm_mday;
     y -= m <= 2; const int era = (y >= 0 ? y : y - 399) / 400; const unsigned yoe = y - era * 400;
     const unsigned doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1; const unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
@@ -46,7 +46,7 @@ void Rtc::syncRtcFromSystem() {
     time_t now = time(nullptr); struct tm t; gmtime_r(&now, &t); set(t);
 }
 static const char *TZ_DEFAULT = "AEST-10AEDT,M10.1.0,M4.1.0/3";
-String Rtc::timeZone() { Preferences p; String tz = TZ_DEFAULT; if (p.begin("adrn", true)) { tz = p.getString("tz", TZ_DEFAULT); p.end(); } return tz; }
+String Rtc::timeZone() { Preferences p; String tz = TZ_DEFAULT; if (p.begin("adrn", true)) { if (p.isKey("tz")) tz = p.getString("tz", TZ_DEFAULT); p.end(); } return tz; }
 void Rtc::setTimeZone(const String &tz) { Preferences p; if (p.begin("adrn", false)) { p.putString("tz", tz); p.end(); } applyTimeZone(); }
 void Rtc::applyTimeZone() {
     String tz = timeZone(); setenv("TZ", tz.c_str(), 1); tzset();

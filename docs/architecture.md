@@ -2,7 +2,7 @@
 
 ADRN is a single Arduino (ESP-IDF 4.4) application for the ESP32-S3. One
 FreeRTOS loop task runs the user interface; the touch controller, the LoRa
-radio, the network monitor and the serial log each have their own task or
+radio and the serial log each have their own task or
 interrupt path and hand results to the loop through queues.
 
 ## Source tree
@@ -14,8 +14,8 @@ interrupt path and hand results to the loop through queues.
 | `src/adrn/main.cpp` | boot sequence, main loop, serial commands, physical keys |
 | `src/adrn/hal/` | drivers: `Display` (epdiy), `Touch` (GT911), `Power` (BQ25896 charger, BQ27220 gauge), `Rtc` (PCF8563 + time zone), `Radio` (SX1262 presets), `Gps`, `Frontlight`, `Buttons`, `Storage` (SD), `Sleep`, `Log` |
 | `src/adrn/ui/` | `LvglPort` (LVGL to e-paper bridge, refresh policy), `Shell` (status bar, launcher, popups, toasts, the ADRN mark), `QuickPanel` (swipe-down sheet), `AdrnKeyboard` (keyboard with word suggestions), `Calibrate` (touch edge calibration), fonts |
-| `src/adrn/apps/` | one file per launcher tile: Reader, Mesh, Monitor, Dashboard, Notes, Network, Share, Display, Files, Settings (`Apps.cpp`) |
-| `src/adrn/net/` | `WifiManager` (networks, hotspot, NTP), `WebService` (HTTP file manager and API), `Https` (TLS client with a bundled root store), `Monitor` (ping and HTTP checks), `BleKeyboard` (Bluetooth keyboard host) |
+| `src/adrn/apps/` | one file per launcher tile: Reader, Mesh, Dashboard, Notes, Network, Share, Display, Files, Settings (`Apps.cpp`) |
+| `src/adrn/net/` | `WifiManager` (networks, hotspot, NTP), `WebService` (HTTP file manager and API), `Https` (TLS client with a bundled root store), `BleKeyboard` (Bluetooth keyboard host) |
 | `src/adrn/mesh/` | `MeshCore` (companion node: identity, adverts, encrypted messages, routing), `MeshFacade` (what the app and web see) |
 | `src/adrn/reader/` | `Zip` (EPUB container), `Book` (EPUB, TXT, MD, FB2, HTML to plain text in `/adrn/cache`), `Paginator` |
 | `lib/` | vendored libraries with their own licences |
@@ -47,7 +47,7 @@ file to `/adrn/settings-backup.txt`; the same format is served by
 The web service is a single-client `WebServer` with digest authentication.
 Uploads are staged in a 32 KB PSRAM buffer and written per block with one
 retry. Share links are unauthenticated and expire. Outbound HTTPS (weather,
-monitor checks, firmware update) goes through `Https`, which carries its own
+firmware update) goes through `Https`, which carries its own
 root bundle and verifies the chain itself because the IDF 4.4 bundle check
 rejects some modern cross-signed chains.
 

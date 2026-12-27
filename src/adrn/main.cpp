@@ -13,30 +13,55 @@
 #include "net/WifiManager.h"
 #include "net/WebService.h"
 #include "input/BleKeyboard.h"
-#include "net/Monitor.h"
 #include "mesh/MeshCore.h"
 #include "mesh/MeshFacade.h"
-#include "apps/Apps.h"
 
 using namespace adrn;
 
 static void onButton(Btn b, BtnEvent e) {
-    if (b == Btn::Side && e == BtnEvent::Click) { if (shell.currentApp() >= 0) shell.back(); else lvport.requestFullClean(); }
+    lv_disp_trig_activity(nullptr);                  // a key press is use: no idle sleep or light-off in the middle of page turning
+    if (e == BtnEvent::Click && displayHandleButton()) return;
+    if (b == Btn::Side && e == BtnEvent::Click) { if (readerSideKey()) return; if (shell.currentApp() >= 0) shell.back(); else lvport.requestFullClean(); }
     if (b == Btn::Side && e == BtnEvent::LongPress) lvport.requestFullClean();
-    if (b == Btn::Boot && e == BtnEvent::LongPress) { shell.toast("Sleeping. BOOT or touch wakes."); lv_timer_handler(); delay(1500); sleeper.deep(0, true); }
+    if (b == Btn::Boot && e == BtnEvent::LongPress) sleepNow();
     if (b == Btn::Boot && e == BtnEvent::Click) shell.back();
+}
+
+// On battery, stop before the cell is empty: a brown-out in the middle of a card write or a panel refresh
+// corrupts the card or leaves a half-drawn page. Voltage, not the gauge's percentage, decides.
+static const uint16_t BATT_LOW_MV = 3450, BATT_EMPTY_MV = 3300;
+static void batteryGuard() {
+    static uint32_t last = 0; static uint8_t emptyReads = 0; static bool warned = false;
+    if (millis() - last < 5000) return;              // the board reads the battery every 5 s
+    last = millis();
+    const BatteryInfo &b = power.last();
+    if (b.usb || b.mv == 0 || b.mv >= BATT_LOW_MV) { emptyReads = 0; if (b.usb || b.mv >= BATT_LOW_MV + 100) warned = false; return; }
+    if (!warned) { warned = true; Log.printf("[power] battery low, %u mV\n", b.mv); shell.toast("Battery low. Connect USB power soon.", 6000); }
+    if (b.mv >= BATT_EMPTY_MV) { emptyReads = 0; return; }
+    if (++emptyReads < 3) return;                    // three readings in a row: a load dip does not count
+    Log.printf("[power] battery empty, %u mV, powering off\n", b.mv);
+    Shell::showOffScreen("Battery empty", "Connect USB power to charge, then hold the PWR key.");
+    display.powerOff();
+    sleeper.flush(); storage.end();                  // an open note, contacts, and a clean card before the power goes
+    if (power.powerOff()) delay(3000);               // battery path opens here
+    sleeper.deep(0, false);                          // charger refused: sleep, BOOT wakes
 }
 
 void setup() {
     heap_caps_malloc_extmem_enable(4096);
     Log.begin();
+    // Plugged into a computer with no program reading the port, every log line used to block for up to 100 ms
+    // once the 256-byte buffer was full. A larger buffer and a 5 ms limit keep logging from stalling the UI.
+    Serial.setTxBufferSize(4096);
     Serial.begin(115200);
-    uint32_t w = millis(); while (!Serial && millis() - w < 1500) delay(10);
-    Log.printf("\nADRN boot, wake=%d\n", (int)sleeper.lastWake());
-    { Preferences pr; if (pr.begin("adrn", false)) { if (pr.getUChar("lora_v", 0) < 2) { pr.putUChar("lora_preset", LORA_PRESET_DEFAULT); pr.putUChar("lora_v", 2); } pr.end(); }   // preset table v2 (MeshCore first)
-      board.init(LORA_PRESETS[loraPresetIndex()].p); }
+    Serial.setTxTimeoutMs(5);
+    Log.printf("\nADRN by Pentapod (pentapod.io) boot, wake=%d\n", (int)sleeper.lastWake());
+    { Preferences pr; if (pr.begin("adrn", false)) { if (pr.getUChar("lora_v", 0) < 3) { pr.putUChar("lora_preset", LORA_PRESET_DEFAULT); pr.putUChar("lora_v", 3); } pr.end(); }   // preset table v3: the old default (915.8, SF10) matched no network; move everyone to the new default once
+      bool meshOn = false; { Preferences mp; if (mp.begin("meshcore", false)) { meshOn = mp.getBool("on", false); mp.end(); } }   // LoRa is powered only while the mesh is switched on
+      board.init(LORA_PRESETS[loraPresetIndex()].p, meshOn); }
     Rtc::applyTimeZone();                               // clock and file dates in local time
     buttons.onEvent(onButton);
+    sleeper.beforeSleep = []() { notesFlush(); meshFlush(); };
     wifi.begin();
     web.begin();
     lvport.begin();
@@ -46,9 +71,7 @@ void setup() {
     }
     registerBuiltinApps();
     bleKb.begin();
-    monitor.begin();
     meshBegin([](const MsgView &m) { if (shell.currentApp() != shell.appIndex("Mesh")) { String t = "Mesh " + m.thread + "  " + m.sender + ": " + m.text.substring(0, 60); shell.toast(t.c_str(), 4000); } });
-    monitor.onChange([](const Check &c) { char b[120]; snprintf(b, sizeof b, "%s %s: %s", c.name.c_str(), c.up ? "is back UP" : "is DOWN", c.up ? "" : c.error.c_str()); shell.toast(b, c.up ? 4000 : 8000); });
     Insets in = Calibrate::load();
     if (!in.valid) {
         Log.println("[ui] no calibration stored, starting corner calibration");
@@ -61,7 +84,12 @@ void setup() {
         shell.showLauncher();
         quickPanel.attach(lv_scr_act());
     if (dashboardLowPowerArmed()) {
-        if (sleeper.lastWake() == WakeSource::Timer) dashboardLowPowerCycle();     // never returns
+        if (sleeper.lastWake() == WakeSource::Timer) {
+            // this path never reaches loop(): check the battery here, or days of timer wakes run the cell flat
+            const BatteryInfo &b = power.last();
+            if (!b.usb && b.mv && b.mv < BATT_EMPTY_MV) { dashboardArm(false); Shell::showOffScreen("Battery empty", "Connect USB power to charge, then hold the PWR key."); display.powerOff(); sleeper.flush(); storage.end(); if (power.powerOff()) delay(3000); sleeper.deep(0, false); }
+            dashboardLowPowerCycle();                                                  // never returns
+        }
         dashboardArm(false);                                                       // touch or button: back to normal
     }
     if (sleeper.lastWake() == WakeSource::Button || sleeper.lastWake() == WakeSource::Touch) readerResumeIfSleeping();
@@ -76,6 +104,22 @@ static void serialCommands() {
     if (line == "W") { web.start(); return; }
     if (line == "R") { Log.println("[cmd] restart"); delay(100); ESP.restart(); }
     if (line == "Z") { Rtc::applyTimeZone(); return; }   // logs zone and local time
+#ifndef ADRN_RELEASE   // test hooks: injected input and radio traffic are left out of release images
+    if (line == "O") { Shell::showOffScreen("Sleeping", g_wakeTouch ? "Press BOOT or touch the screen to wake." : "Press BOOT to wake."); return; }   // the sleep page without sleeping, for a screenshot; R restarts
+    if (line == "C") {   // memory card write/read check
+        const char *path = "/adrn/cardtest.tmp"; bool ok = false;
+        File f = SD.open(path, FILE_WRITE); if (f) { for (int i = 0; i < 64; i++) f.println("ADRN card test 0123456789"); f.close(); }
+        f = SD.open(path); if (f) { ok = f.size() == 64 * 27 && f.readStringUntil('\n').startsWith("ADRN card test"); f.close(); }
+        SD.remove(path); Log.printf("[cmd] card test %s\n", ok ? "ok" : "FAILED"); return;
+    }
+    if (line.startsWith("LT")) { radio.selfTest(line.length() > 3 ? line.substring(3).toFloat() : 0); return; }   // radio self-test, optional TCXO voltage
+    if (line == "GR") {   // raw GPS output for two seconds (GPS must be on)
+        Log.printf("[cmd] gps raw, %u baud\n", (unsigned)gps.baud()); uint32_t t0 = millis();
+        while (millis() - t0 < 2000) { while (Serial2.available()) Serial.write(Serial2.read()); delay(2); }
+        Log.println("\n[cmd] gps raw end"); return;
+    }
+    if (line == "G0" || line == "G1") { board.setGps(line == "G1"); return; }
+    if (line == "X0" || line == "X1") { McSettings s = meshcore.settings(); s.enabled = line == "X1"; meshcore.saveSettings(s); board.setLoRa(s.enabled); return; }
     if (line == "B") { onButton(Btn::Side, BtnEvent::Click); return; }
     if (line == "H") { onButton(Btn::Boot, BtnEvent::Click); return; }
     if (line == "Q") { if (quickPanel.isOpen()) quickPanel.close(); else quickPanel.open(); return; }
@@ -96,25 +140,29 @@ static void serialCommands() {
         else if (c == 'U') touch.inject(x, y, false);
         Log.printf("[cmd] %c %d %d\n", c, x, y);
     }
+#endif
 }
 
 void loop() {
     serialCommands();
     static uint32_t lastStatus = 0;
-    board.tick();
-    wifi.tick();
-    web.handle();
-    web.tick();
-    bleKb.tick();
-    monitor.tick();
-    meshTick();
+    // anything here that holds the loop for long freezes touch and the screen: name it in the log
+    #define TIMED(name, call) { uint32_t t_ = millis(); call; t_ = millis() - t_; if (t_ > 150) Log.printf("[slow] %s held the loop for %lu ms\n", name, (unsigned long)t_); }
+    TIMED("board", board.tick());
+    TIMED("wifi", wifi.tick());
+    TIMED("web", web.handle());
+    TIMED("web tick", web.tick());
+    TIMED("keyboard", bleKb.tick());
+    TIMED("mesh", meshTick());
+    #undef TIMED
     frontlight.tick(lv_disp_get_inactive_time(nullptr));
     lv_timer_handler();
     lvport.tick();
     if (millis() - lastStatus > 30000) { lastStatus = millis(); shell.refreshStatus(); }
+    batteryGuard();
     if (g_idleSleepMin && lv_disp_get_inactive_time(nullptr) > (uint32_t)g_idleSleepMin * 60000UL && !display.held()
         && (!web.running() || millis() - web.lastActivity() > 120000) && !dashboardLowPowerArmed()) {
-        Log.println("[power] idle, deep sleep"); shell.toast("Idle, going to sleep", 1500); lv_timer_handler(); lvport.tick(); delay(600); sleeper.deep(0, g_wakeTouch);
+        Log.println("[power] idle, deep sleep"); sleepNow();
     }
     delay(5);
 }

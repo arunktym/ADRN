@@ -53,13 +53,21 @@ void Book::HtmlToText::feed(const char *data, size_t n, Print &out) {
             if (c == '>') {
                 state_ = 0; String t = tag_; t.toLowerCase(); tag_ = "";
                 bool close = t.startsWith("/"); if (close) t = t.substring(1);
-                int sp = t.indexOf(' '); String name = sp > 0 ? t.substring(0, sp) : t; name.trim(); if (name.endsWith("/")) name.remove(name.length() - 1);
-                if (name == "style" || name == "script" || name == "head" || name == "title") { skip_ = !close; skipTag_ = name; continue; }
+                bool selfClosing = lastCh_ == '/';       // the stored tag text is capped, so its last character is kept apart
+                int sp = -1; for (size_t q = 0; q < t.length(); q++) if (isspace((unsigned char)t[q])) { sp = q; break; }   // a tag name ends at any white space, a line break included
+                String name = sp > 0 ? t.substring(0, sp) : t; name.trim(); if (name.endsWith("/")) name.remove(name.length() - 1);
+                if (skip_) {                                 // inside <script>, <style>, <head> only its own end tag counts...
+                    if (close && name == skipTag_) { skip_ = false; continue; }
+                    if (skipTag_ == "head" && name == "body" && !close) skip_ = false;   // ...and <body>, for pages that leave </head> out
+                    else continue;
+                }
+                if (name == "style" || name == "script" || name == "head" || name == "title") { if (!close && !selfClosing) { skip_ = true; skipTag_ = name; } continue; }
                 if (name == "p" || name == "div" || name == "li" || name == "tr" || name == "blockquote" || name == "dd" || name == "dt" || name == "section" || name == "article") { if (!close) para(out, 2); else para(out, 1); }
                 else if (name == "h1" || name == "h2" || name == "h3" || name == "h4" || name == "h5" || name == "h6") para(out, 2);
                 else if (name == "br" || name == "hr" || name == "td" || name == "th") para(out, 1);
                 else if (name == "body") { if (!close) para(out, 2); }
-            } else if (tag_.length() < 64) tag_ += (char)c;
+            } else if (c == '<' && skip_) { tag_ = ""; lastCh_ = 0; }                                      // "i<n" inside a script is not a tag: start again at the next "<"
+            else { lastCh_ = (char)c; if (tag_.length() < 64) tag_ += (char)c; }
             continue;
         }
         if (state_ == 2) {          // entity
@@ -68,7 +76,7 @@ void Book::HtmlToText::feed(const char *data, size_t n, Print &out) {
             else ent_ += (char)c;
             continue;
         }
-        if (c == '<') { state_ = 1; continue; }
+        if (c == '<') { state_ = 1; lastCh_ = 0; continue; }
         if (skip_) continue;
         if (c == '&') { state_ = 2; ent_ = ""; continue; }
         // utf-8 passthrough as code points
@@ -137,14 +145,14 @@ static bool prepareEpub(const String &path, File &out, std::function<void(int)> 
         h = Book::HtmlToText();
         uint32_t chapStart = out.position();
         size_t sinceYield = 0;
-        z.extract(*e, [&](const uint8_t *d, size_t len) { h.feed((const char *)d, len, out); sinceYield += len; if (sinceYield > 65536) { sinceYield = 0; delay(1); } return true; });   // delay(1) lets the idle task feed the watchdog; yield() alone does not
+        if (!z.extract(*e, [&](const uint8_t *d, size_t len) { h.feed((const char *)d, len, out); sinceYield += len; if (sinceYield > 65536) { sinceYield = 0; delay(1); } return true; })) Log.printf("[epub] %s did not unpack completely\n", name.c_str());   // delay(1) lets the idle task feed the watchdog; yield() alone does not
         if (toc && out.position() > chapStart + 40) { out.flush(); String t = firstLine(out.path(), chapStart); if (t.isEmpty()) t = "Section " + String(n + 1); toc.printf("%lu\t%s\n", (unsigned long)chapStart, t.c_str()); }
         h.finish(out); out.print("\n");
         progress(++n * 100 / spine.size());
         delay(1);
     }
     if (toc) toc.close();
-    return true;
+    return out.position() > 0;
 }
 
 String Book::prepare(const String &path, std::function<void(int)> progress) {
@@ -159,7 +167,11 @@ String Book::prepare(const String &path, std::function<void(int)> progress) {
     else if (fmt == "HTML" || fmt == "FB2") {
         File in = SD.open(path); if (in) { HtmlToText h; uint8_t buf[2048]; uint32_t total = in.size(), done = 0; while (in.available()) { size_t n = in.read(buf, sizeof buf); h.feed((const char *)buf, n, out); done += n; progress(done * 100 / (total ? total : 1)); if ((done & 0xFFFF) < sizeof buf) delay(1); } h.finish(out); in.close(); ok = true; }
     } else { File in = SD.open(path); if (in) { copyText(in, out); in.close(); ok = true; progress(100); } }
+    // Card full: writes go to a buffer and report success, so compare what was written with what is on the card.
+    // A short file must not become the cached book.
+    size_t want = out.position();
     out.close();
+    { File c = SD.open(tmp); size_t onCard = c ? c.size() : 0; if (c) c.close(); if (onCard != want) { Log.printf("[book] only %u of %u bytes reached the card\n", (unsigned)onCard, (unsigned)want); ok = false; } }
     if (!ok) { SD.remove(tmp); return String(); }
     SD.rename(tmp, cache);
     Log.printf("[book] prepared %s in %lu ms\n", path.c_str(), millis() - t0);

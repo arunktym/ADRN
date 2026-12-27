@@ -1,5 +1,9 @@
 # Developer guide
 
+ADRN is maintained by Pentapod (pentapod.io) and released under the MIT licence.
+The maker's name shown on the device comes from `src/adrn/brand.h`; the web
+pages in `src/adrn/net/WebService.cpp` carry it as text.
+
 ## Toolchain
 
 - PlatformIO with `espressif32@6.13.0` (Arduino core 2.0.17, ESP-IDF 4.4).
@@ -43,7 +47,9 @@ persistence, network, mesh and power designs.
 
 ## Serial commands
 
-Type a letter on the monitor. They exist for scripted testing.
+Type a letter on the monitor. They exist for scripted testing. Release
+images (`tools/release.sh`, built with `ADRN_RELEASE`) keep only `S`, `W`,
+`Z` and `R`.
 
 | Command | Action |
 |---|---|
@@ -56,6 +62,11 @@ Type a letter on the monitor. They exist for scripted testing.
 | `L` | toggle landscape and restart |
 | `Z` | print the time zone and local time |
 | `A`, `P`, `M <hex>` | mesh: flood advert, hello on Public, inject a packet |
+| `O` | show the sleep page without sleeping (for a screenshot; `R` restarts) |
+| `C` | memory card write and read check |
+| `G1`, `G0`, `GR` | GPS on, off, two seconds of raw module output |
+| `X1`, `X0` | LoRa radio (mesh) on, off |
+| `LT`, `LT <volts>` | radio self-test: chip errors, noise floor, receive counters; with a value, restart the radio at that TCXO voltage first |
 | `R` | restart |
 
 A screenshot tool only needs to send `S`, parse the hex rows (4 bits per
@@ -68,7 +79,7 @@ confirm that a page was drawn.
 
 `Log` writes to USB serial and keeps a ring buffer that the web UI shows at
 Logs. Prefixes: `[ui]`, `[epd]`, `[touch]`, `[wifi]`, `[web]`, `[mc]` mesh,
-`[mon]` monitor, `[book]`, `[reader]`, `[btn]`, `[light]`, `[rtc]`,
+`[book]`, `[reader]`, `[btn]`, `[light]`, `[rtc]`,
 `[power]`, `[board]`.
 
 ## Firmware image

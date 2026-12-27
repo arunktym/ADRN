@@ -2,6 +2,7 @@
 #include "../hal/Log.h"
 #include "Shell.h"
 #include "LvglPort.h"
+#include "../apps/Apps.h"
 #include "../hal/Board.h"
 #include "../net/WifiManager.h"
 #include "../net/WebService.h"
@@ -78,8 +79,8 @@ void QuickPanel::open() {
     tile(grid, LV_SYMBOL_IMAGE, frontlight.level() ? "Light on" : "Light off", frontlight.level() > 0,
          [](lv_event_t *) { frontlight.toggle(); reopen(); });
     tile(grid, LV_SYMBOL_LOOP, display.landscape() ? "Portrait" : "Landscape", false,
-         [](lv_event_t *) { Display::setLandscape(!display.landscape()); shell.toast(display.landscape() ? "Switching to portrait" : "Switching to landscape"); lv_timer_handler(); delay(800); ESP.restart(); });
-    tile(grid, LV_SYMBOL_POWER, "Sleep", false, [](lv_event_t *) { shell.toast("Sleeping. BOOT or touch wakes."); lv_timer_handler(); delay(1200); sleeper.deep(0, true); });
+         [](lv_event_t *) { Display::setLandscape(!display.landscape()); shell.toast(display.landscape() ? "Switching to portrait" : "Switching to landscape"); lvport.flushNow(false); delay(800); ESP.restart(); });
+    tile(grid, LV_SYMBOL_POWER, "Sleep", false, [](lv_event_t *) { sleepNow(); });
 
     const int sy = 36 + rows * tileH + (rows - 1) * gap + 14;
     snprintf(s, sizeof s, LV_SYMBOL_IMAGE "  Frontlight %u%%", frontlight.level());

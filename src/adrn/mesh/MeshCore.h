@@ -15,7 +15,7 @@ struct McContact {
     String id() const { char b[9]; snprintf(b, sizeof b, "%02X%02X%02X%02X", pub[0], pub[1], pub[2], pub[3]); return b; }
 };
 struct McChannel { String name; uint8_t secret[32]; uint8_t hash; uint8_t keyLen; };
-struct McMessage { time_t when = 0; String peer; /* contact id or channel name */ bool channel = false; bool outgoing = false; bool acked = false; String sender; String text; float snr = 0; uint8_t hops = 0; uint32_t expectAck = 0; uint32_t sentMs = 0; uint8_t attempt = 0; };
+struct McMessage { time_t when = 0; String peer; /* contact id or channel name */ bool channel = false; bool outgoing = false; bool acked = false; String sender; String text; float snr = 0; uint8_t hops = 0; uint32_t expectAck = 0, expectAck2 = 0; /* first attempt and retry */ uint32_t ts = 0; /* sender time stamp, for duplicates */ uint32_t sentMs = 0; uint8_t attempt = 0; };
 struct McSettings { String name; bool enabled = true, shareLocation = false; uint16_t advertHours = 0; bool floodAdvert = false; };
 
 class MeshCore {
@@ -41,6 +41,9 @@ public:
     uint32_t relays() const { return relays_; } uint32_t lastRelayMs() const { return lastRelayMs_; }
     uint32_t rxTotal() const { return rxTotal_; } uint32_t rxBad() const { return rxBad_; }
     unsigned unread() const { return unread_; } void markRead() { unread_ = 0; }
+    uint32_t changes() const { return changes_; }   // rises with every stored message and delivery receipt: open pages redraw on it
+    void presetChanged();                           // the radio preset was changed: take its path hash size
+    void flush();                                   // write contacts that are only in memory (before sleep or restart)
     std::function<void(const McMessage &)> onMessage;
 private:
     struct Pkt { uint8_t header = 0; uint8_t pathLen = 0; uint8_t path[64]; uint8_t payload[184]; uint16_t payloadLen = 0; uint16_t tc[2] = {0, 0};
@@ -52,7 +55,7 @@ private:
     void hashOf(const Pkt &p, uint8_t out[8]);
     bool seen(const Pkt &p, bool mark);
     bool transmit(Pkt &p);
-    void sendFlood(Pkt &p); void sendDirect(Pkt &p, const uint8_t *path, uint8_t pathLen); void sendZeroHop(Pkt &p);
+    bool sendFlood(Pkt &p); bool sendDirect(Pkt &p, const uint8_t *path, uint8_t pathLen); bool sendZeroHop(Pkt &p);
     int encryptThenMac(const uint8_t *secret, uint8_t *dest, const uint8_t *src, int len);
     int macThenDecrypt(const uint8_t *secret, uint8_t *dest, const uint8_t *src, int len);
     const uint8_t *secretFor(McContact &c);
@@ -70,6 +73,8 @@ private:
     uint8_t own_[16][8] = {}; uint8_t ownPos_ = 0; uint32_t relays_ = 0, lastRelayMs_ = 0;
     uint32_t rxTotal_ = 0, rxBad_ = 0; unsigned unread_ = 0; uint32_t lastAdvert_ = 0, contactsDirty_ = 0;
     uint8_t pathHash_ = 1;
+    uint32_t changes_ = 0;
+    void saveMessages();
 };
 extern MeshCore meshcore;
 }

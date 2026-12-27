@@ -39,9 +39,12 @@ another app is open.
 
 ## Radio presets
 
-Chosen under Network > LoRa. Every preset follows a MeshCore regional
+Chosen under Mesh > Settings or Network > LoRa. Every preset follows a MeshCore regional
 setting: frequency, bandwidth, spreading factor, coding rate and power. The
-default is MeshCore Australia (915.8 MHz, SF10, 250 kHz). This hardware is
+default is "Sydney, NSW" (Mid: 915.075 MHz, SF9, 125 kHz), which Greater Sydney
+and most of NSW use; pick "Victoria" (Narrow) south of the border. Two nodes on different
+presets cannot hear each other at all, so check the local community's page
+(nswmesh.au, meshsydney.com) when travelling. This hardware is
 the 915 MHz variant; presets for other bands are not offered because the
 radio front end would not work with them.
 

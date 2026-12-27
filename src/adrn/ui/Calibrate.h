@@ -10,7 +10,6 @@ class Calibrate {
 public:
     static Insets load();                       // from NVS, or zero insets
     static void save(const Insets &i);
-    static void clear();
     // Shows the calibration screen; calls done(insets) when all four corners were touched.
     void start(std::function<void(const Insets &)> done);
 private:

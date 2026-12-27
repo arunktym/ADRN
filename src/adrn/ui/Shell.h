@@ -22,11 +22,15 @@ public:
     lv_obj_t *frame() { return frame_; }
     int frameHeight() const { return frameH_; }
     void toast(const char *msg, uint32_t ms = 2500);
+    // Replace everything on the panel with a plain page (mark, title, hint) and refresh it before returning.
+    // Shown before sleep and power off, so the panel does not keep a page that looks live. No-op in picture mode.
+    static void showOffScreen(const char *title, const char *hint);
     static lv_obj_t *makeHeader(lv_obj_t *parent, const char *title);   // app title bar with back button
     static lv_obj_t *makeHeader(lv_obj_t *parent, const char *title, lv_event_cb_t back);   // same, custom Back action
     // Modal popup on the top layer with a title and Close button. Returns the scrollable body.
     static lv_obj_t *popup(const char *title, int height = 700);
     static void closePopup();
+    static bool popupOpen();
     int currentApp() const { return current_; }
     int appIndex(const char *name) const { for (size_t i = 0; i < apps_.size(); i++) if (!strcmp(apps_[i].name, name)) return i; return -1; }
 private:

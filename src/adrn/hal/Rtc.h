@@ -19,4 +19,5 @@ private:
     bool ok_ = false, valid_ = false;
 };
 extern Rtc rtc;
+time_t utcToEpoch(const struct tm &t);   // calendar fields in UTC to seconds since 1970, whatever the time zone setting
 }

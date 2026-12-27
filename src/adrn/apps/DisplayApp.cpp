@@ -32,9 +32,11 @@ static bool decodeJpeg(const String &path, int minW, int minH, Grey &out) {
     File f = SD.open(path); if (!f) return false;
     if (!jpg.open(f, jpgDraw)) { f.close(); Log.printf("[pic] not a jpeg: %s\n", path.c_str()); return false; }
     int w = jpg.getWidth(), h = jpg.getHeight(), scale = 1, opt = 0;
+    if (w <= 0 || h <= 0) { jpg.close(); f.close(); Log.println("[pic] empty picture"); return false; }   // the scaling below divides by both
     if (w / 2 >= minW && h / 2 >= minH) { scale = 2; opt = JPEG_SCALE_HALF; }
     if (w / 4 >= minW && h / 4 >= minH) { scale = 4; opt = JPEG_SCALE_QUARTER; }
     if (w / 8 >= minW && h / 8 >= minH) { scale = 8; opt = JPEG_SCALE_EIGHTH; }
+    if (jpg.getJPEGType() == JPEG_MODE_PROGRESSIVE) { scale = 8; opt = JPEG_SCALE_EIGHTH; }   // the decoder only produces the 1/8 image for progressive files
     if ((size_t)(w / scale) * (h / scale) > 6000000UL) { jpg.close(); f.close(); Log.println("[pic] too large"); return false; }
     dec.w = (w + scale - 1) / scale; dec.h = (h + scale - 1) / scale;
     dec.px = (uint8_t *)ps_malloc((size_t)dec.w * dec.h);
@@ -48,6 +50,7 @@ static bool decodeJpeg(const String &path, int minW, int minH, Grey &out) {
 }
 // box-filter resample of src into a dw x dh buffer
 static uint8_t *resample(const Grey &s, int dw, int dh) {
+    if (dw <= 0 || dh <= 0 || (uint64_t)dw * dh > 6000000ULL) return nullptr;   // an extreme aspect ratio made the product wrap around
     uint8_t *d = (uint8_t *)ps_malloc((size_t)dw * dh); if (!d) return nullptr;
     for (int y = 0; y < dh; y++) {
         int sy0 = (int)((int64_t)y * s.h / dh), sy1 = (int)((int64_t)(y + 1) * s.h / dh); if (sy1 <= sy0) sy1 = sy0 + 1; if (sy1 > s.h) sy1 = s.h;
@@ -99,6 +102,7 @@ static bool renderPicture(const String &path) {
     dither(s, dw, dh);
     size_t pitch = (W + 1) / 2;
     if (!pictureImg) pictureImg = (uint8_t *)ps_malloc(pitch * H);
+    if (!pictureImg) { free(s); return false; }
     memset(pictureImg, 0xFF, pitch * H);
     int ox = (boxW - dw) / 2, oy = (boxH - dh) / 2;
     for (int y = 0; y < dh; y++) for (int x = 0; x < dw; x++) {
@@ -115,7 +119,7 @@ static bool renderPicture(const String &path) {
     return true;
 }
 static void showPicture(const String &path, bool hang) {
-    shell.toast("Rendering...", 1500); lv_timer_handler();
+    shell.toast("Rendering...", 1500); lvport.flushNow(false);
     if (!renderPicture(path)) { shell.toast("Could not open that picture (JPEG only)"); return; }
     if (hang) { delay(300); sleeper.deep(0, false); }
     pictureTimer = lv_timer_create([](lv_timer_t *) { TouchEvent ev; bool any = false; while (touch.pop(ev)) any = true; if (any) { leavePicture(); shell.toast("Picture closed"); } }, 150, nullptr);
@@ -193,7 +197,7 @@ static void showCard(bool hang) {
     if (!contact.isEmpty()) { l = lv_label_create(c); lv_label_set_text(l, contact.c_str()); lv_obj_set_style_text_font(l, &lv_font_montserrat_20, 0); lv_obj_set_width(l, W - qrSize - 12); lv_label_set_long_mode(l, LV_LABEL_LONG_WRAP); lv_obj_set_pos(l, 0, bottomY + 20); }
     lv_obj_add_event_cb(c, closeFull, LV_EVENT_CLICKED, nullptr);
     lvport.setRefresh(Refresh::Clean);
-    if (hang) { lv_timer_handler(); lvport.tick(); delay(1500); sleeper.deep(0, false); }
+    if (hang) { lvport.flushNow(false); delay(1500); sleeper.deep(0, false); }
 }
 static void editCard() {
     lv_obj_t *body = Shell::popup("ID card details", 820);
@@ -204,7 +208,7 @@ static void editCard() {
         lv_obj_t *bt = uiButton(body, b, [](lv_event_t *e) {
             Field *fl = (Field *)lv_event_get_user_data(e); Shell::closePopup();
             static Field *cur; cur = fl;
-            promptText(shell.content(), fl->label, fl->val->c_str(), false, [](const String &v) { *cur->val = v; saveCard(); rebuild(); editCard(); });
+            promptText(shell.content(), fl->label, fl->val->c_str(), false, [](const String &v) { if (!promptCancelled()) { *cur->val = v; saveCard(); } rebuild(); editCard(); });
         }, &f);
         lv_obj_set_style_text_align(lv_obj_get_child(bt, 0), LV_TEXT_ALIGN_LEFT, 0); lv_obj_align(lv_obj_get_child(bt, 0), LV_ALIGN_LEFT_MID, 0, 0);
     }
@@ -221,7 +225,7 @@ static void showSign(bool hang) {
     lv_obj_set_width(l, shell.frameWidth() - 60); lv_label_set_long_mode(l, LV_LABEL_LONG_WRAP); lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0); lv_obj_center(l);
     lv_obj_add_event_cb(c, closeFull, LV_EVENT_CLICKED, nullptr);
     lvport.setRefresh(Refresh::Clean);
-    if (hang) { lv_timer_handler(); lvport.tick(); delay(1500); sleeper.deep(0, false); }
+    if (hang) { lvport.flushNow(false); delay(1500); sleeper.deep(0, false); }
 }
 
 static lv_obj_t *buildDisplay(lv_obj_t *parent) {
@@ -247,4 +251,10 @@ static lv_obj_t *buildDisplay(lv_obj_t *parent) {
 }
 void displayShowPicture(const String &path) { shell.open(shell.appIndex("Display")); showPicture(path, false); }
 void registerDisplayApp() { shell.registerApp({ "Display", LV_SYMBOL_IMAGE, buildDisplay }); }
+// BOOT or the side key while a full-screen card, sign or picture is up: close that first.
+bool displayHandleButton() {
+    if (lvport.paused()) { leavePicture(); return true; }
+    if (fullScreen) { closeFull(nullptr); return true; }
+    return false;
+}
 }

@@ -22,8 +22,6 @@ public:
     bool beginCharger();
     BatteryInfo read();
     const BatteryInfo &last() const { return info_; }
-    void setChargeCurrent(uint16_t ma);
-    void enableCharge(bool en);
     bool gaugeOk() const { return gaugeOk_; }
     bool chargerOk() const { return chargerOk_; }
     void shutdownLoRaGpsRail(bool off);

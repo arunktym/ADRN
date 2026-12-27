@@ -32,18 +32,36 @@ static void showKeyboard() {
 }
 static void renameNote(lv_event_t *);
 
+// Write to a temporary file and swap it in only when every byte is on the card: opening the note itself for
+// writing empties it first, and a full card then left a truncated note behind a "Saved" message.
+static bool editorLive = false;                  // an editor is open and its text has not been dealt with yet
+static bool writeNote(const char *text) {
+    String tmp = currentNote + ".tmp"; size_t len = strlen(text);
+    File f = SD.open(tmp, FILE_WRITE); if (!f) return false;
+    size_t w = len ? f.print(text) : 0; f.close();
+    // the write call only fills a buffer and reports success; what reached the card shows in the file's size
+    { File c = SD.open(tmp); size_t onCard = c ? c.size() : 0; if (c) c.close(); if (w != len || onCard != len) { SD.remove(tmp); return false; } }
+    SD.remove(currentNote);
+    return SD.rename(tmp, currentNote);
+}
 static void saveNote() {
     if (!editor) return;
-    File f = SD.open(currentNote, FILE_WRITE);
-    if (f) { f.print(lv_textarea_get_text(editor)); f.close(); shell.toast("Saved"); } else shell.toast("Save failed");
+    shell.toast(writeNote(lv_textarea_get_text(editor)) ? "Saved" : "Save failed (memory card full?)");
 }
+void notesFlush() { if (editor && editorLive) writeNote(lv_textarea_get_text(editor)); }   // before sleep
 static void leaveEditor() {
+    editorLive = false;
     AdrnKeyboard::destroy();
     display.setPolicy(prevPolicy); lvport.setCoalesce(0); editor = nullptr;
     lv_obj_clean(shell.content()); buildNotes(shell.content()); lvport.setRefresh(Refresh::Clean);
 }
 
 static void openEditor(const String &path) {
+    // Read first. The editor holds plain text only: a file with a zero byte (UTF-16, binary) or too large for memory
+    // would be shown cut short, and saving would then destroy the rest.
+    String text; bool editable = true;
+    { File f = SD.open(path); if (f) { size_t sz = f.size(); if (sz > 65536) editable = false; else { text.reserve(sz); char buf[256]; while (f.available()) { int n = f.readBytes(buf, sizeof buf); if (n <= 0) break; text.concat(buf, n); } if (text.length() != sz || strlen(text.c_str()) != sz) editable = false; } f.close(); } }
+    if (!editable) { shell.toast("This file cannot be edited here (over 64 KB, or not plain text)", 5000); lv_obj_clean(shell.content()); buildNotes(shell.content()); lvport.setRefresh(Refresh::Clean); return; }
     currentNote = path;
     lv_obj_t *parent = shell.content();
     lv_obj_clean(parent);
@@ -54,7 +72,7 @@ static void openEditor(const String &path) {
     lv_obj_t *db = lv_btn_create(hdr); lv_obj_set_size(db, 120, 48); lv_obj_align(db, LV_ALIGN_RIGHT_MID, 0, 0);
     lv_obj_add_event_cb(db, [](lv_event_t *e) {
         static uint32_t armed = 0;
-        if (millis() - armed < 4000) { SD.remove(currentNote); shell.toast("Deleted"); armed = 0; leaveEditor(); }
+        if (millis() - armed < 4000) { editorLive = false; SD.remove(currentNote); shell.toast("Deleted"); armed = 0; leaveEditor(); }
         else { armed = millis(); lv_label_set_text(lv_obj_get_child(lv_event_get_target(e), 0), "Sure?"); shell.toast("Tap delete again to confirm"); }
     }, LV_EVENT_CLICKED, nullptr);
     lv_obj_t *dl = lv_label_create(db); lv_label_set_text(dl, LV_SYMBOL_TRASH " Delete"); lv_obj_center(dl);
@@ -68,13 +86,20 @@ static void openEditor(const String &path) {
     lv_obj_set_size(editor, lv_pct(100), editorHeight(true)); lv_obj_set_pos(editor, 0, 90);
     lv_obj_set_style_text_font(editor, &lv_font_montserrat_24, 0);
     lv_obj_set_style_anim_time(editor, 0, LV_PART_CURSOR);
-    File f = SD.open(path); if (f) { String s; while (f.available()) { char buf[256]; int n = f.readBytes(buf, sizeof buf - 1); buf[n] = 0; s += buf; } f.close(); lv_textarea_set_text(editor, s.c_str()); }
+    lv_textarea_set_text(editor, text.c_str());
+    // left by BOOT, the side key or a rename prompt (the page is cleaned without "Save"): keep the text, undo the display mode
+    lv_obj_add_event_cb(editor, [](lv_event_t *e) {
+        if (!editorLive || lv_event_get_target(e) != editor) return;
+        editorLive = false; writeNote(lv_textarea_get_text(editor));
+        display.setPolicy(prevPolicy); lvport.setCoalesce(0); editor = nullptr;
+    }, LV_EVENT_DELETE, nullptr);
     lv_textarea_set_cursor_pos(editor, LV_TEXTAREA_CURSOR_LAST);
 
     showKeyboard();
     lv_obj_add_event_cb(editor, [](lv_event_t *) { if (!keyboardShown) showKeyboard(); }, LV_EVENT_CLICKED, nullptr);
     lvport.setRefresh(Refresh::Clean);
     prevPolicy = display.policy(); display.setPolicy(Refresh::Fast); lvport.setCoalesce(350);
+    editorLive = true;
 }
 
 static String safeName(String n) {
@@ -123,7 +148,7 @@ static lv_obj_t *buildNotes(lv_obj_t *parent) {
     for (auto &n : names) {
         lv_obj_t *it = lv_list_add_btn(list, LV_SYMBOL_FILE, n.c_str());
         lv_obj_add_event_cb(it, openCb, LV_EVENT_SHORT_CLICKED, (void *)n.c_str());
-        lv_obj_add_event_cb(it, [](lv_event_t *e) { SD.remove(String("/notes/") + (const char *)lv_event_get_user_data(e)); shell.toast("Deleted"); lv_obj_clean(shell.content()); buildNotes(shell.content()); }, LV_EVENT_LONG_PRESSED, (void *)n.c_str());
+        lv_obj_add_event_cb(it, [](lv_event_t *e) { lv_indev_wait_release(lv_indev_get_act()); SD.remove(String("/notes/") + (const char *)lv_event_get_user_data(e)); shell.toast("Deleted"); lv_obj_clean(shell.content()); buildNotes(shell.content()); }, LV_EVENT_LONG_PRESSED, (void *)n.c_str());
     }
     lv_obj_t *hint = lv_label_create(col); lv_label_set_text(hint, "Tap to open, hold to delete"); lv_obj_set_style_text_font(hint, &lv_font_montserrat_16, 0);
     if (names.empty()) lv_list_add_text(list, "No notes yet");

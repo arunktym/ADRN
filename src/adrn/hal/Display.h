@@ -17,22 +17,20 @@ public:
 
     // Push the 4bpp rotated image (width x height, one nibble per pixel) and refresh the
     // bounding box that changed. mode defaults to the configured policy.
-    void drawImage(const uint8_t *img4bpp, EpdRect area, Refresh mode);
     // Copy a rectangle (rotated coordinates) of a 4bpp rotated image into the native framebuffer.
     void blit(const uint8_t *img4bpp, EpdRect rect);
     void update(EpdRect area, Refresh mode);
-    void updateAll(Refresh mode);
     void clear();                 // hardware white clear with flashing, removes ghosting
     void dumpFramebuffer();     // hex dump of the native 4bpp framebuffer over serial, for screenshots
     void fullClean();             // clear + redraw current framebuffer with GC16
-    void setAllWhite();
 
     float temperature();          // real panel thermistor, read while powered
     void setPolicy(Refresh normal) { policy_ = normal; }
     Refresh policy() const { return policy_; }
     int partialCount() const { return partials_; }
     void setCleanEvery(int n) { cleanEvery_ = n; }
-    void powerOff();              // panel power rails off, used before sleep
+    void powerOff();              // panel power rails off now (before sleep)
+    void tick();                  // call from the loop: switches the rails off a second after the last update
     // While held, the UI keeps drawing into its buffer but no panel refresh runs. Set during SD card
     // uploads: a refresh during a card write makes the card reject the block (token error 0x33).
     void hold(bool h) { held_ = h; }
@@ -49,6 +47,10 @@ private:
     float lastTemp_ = 22.0f;
     int tempAge_ = 1000;
     bool held_ = false;
+    bool powered_ = false;
+    uint32_t lastUseMs_ = 0;
+    void railsOn();
+    void railsIdle();
     bool landscape_ = false;
     enum EpdDrawMode toMode(Refresh r);
 };

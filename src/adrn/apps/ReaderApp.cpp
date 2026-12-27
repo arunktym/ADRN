@@ -3,6 +3,7 @@
 #include "Apps.h"
 #include "../ui/Shell.h"
 #include "../ui/LvglPort.h"
+#include "../ui/QuickPanel.h"
 #include "../hal/Board.h"
 #include "../hal/Log.h"
 #include "../reader/Book.h"
@@ -19,7 +20,7 @@ namespace adrn {
 static const lv_font_t *SERIF[] = { &serif_20, &serif_24, &serif_28, &serif_32 };
 static const lv_font_t *SERIFB[] = { &serif_20, &serifb_24, &serifb_28, &serif_32 };
 static const lv_font_t *SANS[] = { &lv_font_montserrat_20, &lv_font_montserrat_24, &lv_font_montserrat_28, &lv_font_montserrat_32 };
-struct Prefs { uint8_t font = 1, family = 0, spacing = 1, cleanEvery = 8, idleSleepMin = 0; bool bold = false, fastTurns = false; };
+struct Prefs { uint8_t font = 1, family = 0, spacing = 1, cleanEvery = 8, idleSleepMin = 0; bool bold = false, fastTurns = true; };   // fast page turns unless switched to "quality" in the reader menu
 static Prefs prefs;
 static Paginator pager;
 static String bookPath, bookId, bookTitle, cachePath;
@@ -34,7 +35,7 @@ static void openBook(const String &path);
 
 static const lv_font_t *curFont() { return prefs.family == 1 ? SANS[prefs.font] : prefs.bold ? SERIFB[prefs.font] : SERIF[prefs.font]; }
 static int lineSpace() { return prefs.spacing == 0 ? 2 : prefs.spacing == 1 ? 6 : 12; }
-static void loadPrefs() { Preferences p; if (p.begin("adrn", true)) { prefs.font = p.getUChar("rd_font", 1); prefs.family = p.getUChar("rd_fam", 0); prefs.spacing = p.getUChar("rd_sp", 1); prefs.cleanEvery = p.getUChar("rd_clean", 8); prefs.idleSleepMin = p.getUChar("rd_idle", 0); prefs.bold = p.getBool("rd_bold", false); prefs.fastTurns = p.getBool("rd_fast", false); p.end(); } if (prefs.font > 3) prefs.font = 1; }
+static void loadPrefs() { Preferences p; if (p.begin("adrn", true)) { prefs.font = p.getUChar("rd_font", 1); prefs.family = p.getUChar("rd_fam", 0); prefs.spacing = p.getUChar("rd_sp", 1); prefs.cleanEvery = p.getUChar("rd_clean", 8); prefs.idleSleepMin = p.getUChar("rd_idle", 0); prefs.bold = p.getBool("rd_bold", false); prefs.fastTurns = p.getBool("rd_fast", true); p.end(); } if (prefs.font > 3) prefs.font = 1; }
 static void savePrefs() { Preferences p; if (p.begin("adrn", false)) { p.putUChar("rd_font", prefs.font); p.putUChar("rd_fam", prefs.family); p.putUChar("rd_sp", prefs.spacing); p.putUChar("rd_clean", prefs.cleanEvery); p.putUChar("rd_idle", prefs.idleSleepMin); p.putBool("rd_bold", prefs.bold); p.putBool("rd_fast", prefs.fastTurns); p.end(); } }
 static void savePos() { if (bookId.isEmpty()) return; Preferences p; if (p.begin("books", false)) { p.putUInt(("b" + bookId).c_str(), pager.pageStart(page)); p.putString("rd_open", bookPath); p.end(); } }
 static uint32_t loadPos() { Preferences p; uint32_t v = 0; if (p.begin("books", true)) { String k = "b" + bookId; if (p.isKey(k.c_str())) v = p.getUInt(k.c_str(), 0); p.end(); } return v; }
@@ -79,6 +80,7 @@ static void listFile(const String &path, const char *title, const char *empty, b
         lv_obj_add_event_cb(b, [](lv_event_t *e) { uint32_t off = (uint32_t)(uintptr_t)lv_event_get_user_data(e); Shell::closePopup(); gotoOffset(off); }, LV_EVENT_SHORT_CLICKED, (void *)(uintptr_t)off);
         if (deletable) lv_obj_add_event_cb(b, [](lv_event_t *e) {
             uint32_t off = (uint32_t)(uintptr_t)lv_event_get_user_data(e);
+            lv_indev_wait_release(lv_indev_get_act());   // the list goes away under the finger: its release is not a tap on what appears there
             File in = SD.open(bmPath()); String keep; while (in && in.available()) { String l = in.readStringUntil('\n'); if (l.length() && (uint32_t)l.toInt() != off) keep += l + "\n"; } if (in) in.close();
             File o = SD.open(bmPath(), FILE_WRITE); if (o) { o.print(keep); o.close(); } Shell::closePopup(); shell.toast("Bookmark removed");
         }, LV_EVENT_LONG_PRESSED, (void *)(uintptr_t)off);
@@ -107,7 +109,7 @@ static bool searchFrom(uint32_t from, const String &needle) {
 }
 static void searchPrompt() {
     promptText(shell.content(), "Search in book", lastSearch.c_str(), false, [](const String &q) {
-        lastSearch = q; extern void readerRelayout(); readerRelayout();
+        if (!promptCancelled()) lastSearch = q; extern void readerRelayout(); readerRelayout();
         if (q.length()) { if (!searchFrom(pager.pageStart(page), q)) shell.toast("Not found"); else shell.toast("Found. Menu > Next match continues.", 2500); }
     });
 }
@@ -141,7 +143,7 @@ static void readerMenu() {
     uiButton(body, b, [](lv_event_t *e) { static const uint8_t v[] = { 1, 4, 8, 16, 32 }; int i = 0; for (int k = 0; k < 5; k++) if (v[k] == prefs.cleanEvery) i = k; prefs.cleanEvery = v[(i + 1) % 5]; savePrefs(); char t[90]; snprintf(t, sizeof t, LV_SYMBOL_REFRESH "  Full clean every %d pages", prefs.cleanEvery); lv_label_set_text(lv_obj_get_child(lv_event_get_target(e), 0), t); });
     snprintf(b, sizeof b, LV_SYMBOL_POWER "  Sleep when idle: %s", prefs.idleSleepMin ? (String(prefs.idleSleepMin) + " min").c_str() : "never");
     uiButton(body, b, [](lv_event_t *e) { static const uint8_t v[] = { 0, 5, 10, 30 }; int i = 0; for (int k = 0; k < 4; k++) if (v[k] == prefs.idleSleepMin) i = k; prefs.idleSleepMin = v[(i + 1) % 4]; savePrefs(); char t[90]; snprintf(t, sizeof t, LV_SYMBOL_POWER "  Sleep when idle: %s", prefs.idleSleepMin ? (String(prefs.idleSleepMin) + " min").c_str() : "never"); lv_label_set_text(lv_obj_get_child(lv_event_get_target(e), 0), t); });
-    uiButton(body, LV_SYMBOL_POWER "  Sleep now (page stays on screen)", [](lv_event_t *) { Shell::closePopup(); savePos(); shell.toast("Sleeping. BOOT or touch wakes into the book.", 1500); lv_timer_handler(); lvport.tick(); delay(1600); sleeper.deep(0, true); });
+    uiButton(body, LV_SYMBOL_POWER "  Sleep now (page stays on screen)", [](lv_event_t *) { Shell::closePopup(); savePos(); shell.toast("Sleeping. BOOT or touch wakes into the book.", 1500); lvport.flushNow(false); delay(1600); sleeper.deep(0, true); });
     uiButton(body, LV_SYMBOL_LEFT "  Back to library", [](lv_event_t *) { Shell::closePopup(); backToLibrary(); });
 }
 
@@ -151,7 +153,19 @@ static void pageTap(lv_event_t *e) {
     int x = p.x - a.x1, w = lv_area_get_width(&a);
     if (x > w * 0.62) nextPage(); else if (x < w * 0.30) prevPage(); else readerMenu();
 }
-static void pageGesture(lv_event_t *) { lv_dir_t d = lv_indev_get_gesture_dir(lv_indev_get_act()); if (d == LV_DIR_LEFT) nextPage(); else if (d == LV_DIR_RIGHT) prevPage(); }
+// Sideways swipe turns the page; the release that ends it is not also a tap. Other directions go on to the
+// screen (the quick panel opens on a downward swipe).
+static void pageGesture(lv_event_t *e) {
+    lv_dir_t d = lv_indev_get_gesture_dir(lv_indev_get_act());
+    if (d == LV_DIR_LEFT || d == LV_DIR_RIGHT) { lv_indev_wait_release(lv_indev_get_act()); if (d == LV_DIR_LEFT) nextPage(); else prevPage(); }
+    else lv_event_send(lv_scr_act(), LV_EVENT_GESTURE, lv_event_get_param(e));
+}
+// The page is deleted by more than "Back": BOOT and the side key go home, the search prompt replaces it.
+static void readingGone(lv_event_t *) {
+    pageLbl = footLbl = titleLbl = progBar = nullptr;
+    if (indexTimer) { lv_timer_del(indexTimer); indexTimer = nullptr; }
+    if (idleTimer) { lv_timer_del(idleTimer); idleTimer = nullptr; }
+}
 
 static void buildReadingScreen() {
     lv_obj_t *parent = shell.content();
@@ -172,12 +186,14 @@ static void buildReadingScreen() {
     lv_obj_t *box = lv_obj_create(parent); lv_obj_remove_style_all(box); lv_obj_set_size(box, lv_pct(100), pageH + 8); lv_obj_set_pos(box, 0, 50);
     lv_obj_add_flag(box, LV_OBJ_FLAG_CLICKABLE); lv_obj_clear_flag(box, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_event_cb(box, pageTap, LV_EVENT_CLICKED, nullptr); lv_obj_add_event_cb(box, pageGesture, LV_EVENT_GESTURE, nullptr);
+    lv_obj_clear_flag(box, LV_OBJ_FLAG_GESTURE_BUBBLE);     // with the flag set the gesture went straight to the screen and never reached pageGesture
+    lv_obj_add_event_cb(box, readingGone, LV_EVENT_DELETE, nullptr);
     pageLbl = lv_label_create(box); lv_obj_set_pos(pageLbl, 4, 4); lv_obj_set_size(pageLbl, pageW, pageH);
     lv_obj_set_style_text_font(pageLbl, f, 0); lv_obj_set_style_text_line_space(pageLbl, ls, 0); lv_label_set_long_mode(pageLbl, LV_LABEL_LONG_CLIP); lv_obj_clear_flag(pageLbl, LV_OBJ_FLAG_CLICKABLE);
     // footer: progress bar + page numbers
     progBar = lv_bar_create(parent); lv_obj_set_size(progBar, lv_pct(100), 6); lv_obj_align(progBar, LV_ALIGN_BOTTOM_LEFT, 0, -26); lv_bar_set_range(progBar, 0, 100);
     footLbl = lv_label_create(parent); lv_obj_set_style_text_font(footLbl, &lv_font_montserrat_16, 0); lv_obj_set_width(footLbl, lv_pct(100)); lv_obj_set_style_text_align(footLbl, LV_TEXT_ALIGN_CENTER, 0); lv_obj_align(footLbl, LV_ALIGN_BOTTOM_MID, 0, 0);
-    pager.open(cachePath, f, pageW, pageH, ls, 0);
+    pager.open(cachePath, f, pageW, pageH, ls, 0, prefs.family * 100 + (prefs.bold ? 10 : 0) + prefs.font);
     if (indexTimer) { lv_timer_del(indexTimer); indexTimer = nullptr; }
     if (!pager.indexed()) indexTimer = lv_timer_create([](lv_timer_t *t) { if (pager.indexMore(30)) { lv_timer_del(t); indexTimer = nullptr; updateFooter(); } }, 200, nullptr);
     if (idleTimer) { lv_timer_del(idleTimer); idleTimer = nullptr; }
@@ -192,9 +208,9 @@ static void openBook(const String &path) {
     lv_obj_t *parent = shell.content(); lv_obj_clean(parent);
     lv_obj_t *l = lv_label_create(parent); lv_label_set_text_fmt(l, "Preparing\n%s", bookTitle.c_str()); lv_obj_set_width(l, lv_pct(100)); lv_label_set_long_mode(l, LV_LABEL_LONG_WRAP); lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0); lv_obj_align(l, LV_ALIGN_CENTER, 0, -60);
     lv_obj_t *bar = lv_bar_create(parent); lv_obj_set_size(bar, lv_pct(80), 24); lv_obj_align(bar, LV_ALIGN_CENTER, 0, 20); lv_bar_set_range(bar, 0, 100);
-    lvport.setRefresh(Refresh::Clean); lv_timer_handler(); lvport.tick();
+    lvport.setRefresh(Refresh::Clean); lvport.flushNow(false);
     int lastShown = -1;
-    cachePath = Book::prepare(path, [&](int p) { if (p / 10 != lastShown / 10) { lastShown = p; lv_bar_set_value(bar, p, LV_ANIM_OFF); lvport.setRefresh(Refresh::Fast); lv_timer_handler(); lvport.tick(); } });
+    cachePath = Book::prepare(path, [&](int p) { if (p / 10 != lastShown / 10) { lastShown = p; lv_bar_set_value(bar, p, LV_ANIM_OFF); lvport.setRefresh(Refresh::Fast); lvport.flushNow(false); } });
     if (cachePath.isEmpty()) { shell.toast("Could not read this book"); backToLibrary(); return; }
     turns = 0;
     buildReadingScreen();
@@ -284,6 +300,11 @@ bool readerResumeIfSleeping() {
     Preferences p; String path; if (p.begin("books", true)) { path = p.isKey("rd_open") ? p.getString("rd_open", "") : String(); p.end(); }
     if (path.isEmpty() || !SD.exists(path)) return false;
     shell.open(shell.appIndex("Reader")); openBook(path); return true;
+}
+// Side key while a book is on the screen: next page. False when the reader is not showing a page.
+bool readerSideKey() {
+    if (!pageLbl || bookId.isEmpty() || shell.currentApp() != shell.appIndex("Reader") || Shell::popupOpen() || quickPanel.isOpen()) return false;
+    nextPage(); return true;
 }
 void readerOpenFile(const String &path) { shell.open(shell.appIndex("Reader")); openBook(path); }
 void registerReaderApp() { shell.registerApp({ "Reader", LV_SYMBOL_FILE, [](lv_obj_t *p) { selMode = false; selected.clear(); return buildReader(p); } }); }

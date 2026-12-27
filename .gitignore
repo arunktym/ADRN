@@ -4,3 +4,4 @@ secrets.ini
 .vscode/
 .DS_Store
 releases/*/*-full.bin
+signing_key.pem

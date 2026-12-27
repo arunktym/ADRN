@@ -10,7 +10,6 @@
 #include "WifiManager.h"
 #include "../hal/Board.h"
 #include "../hal/Display.h"
-#include "Monitor.h"
 #include "../mesh/MeshFacade.h"
 
 namespace adrn {
@@ -22,10 +21,11 @@ class AdrnServer : public WebServer { public: AdrnServer(uint16_t p) : WebServer
 static AdrnServer *server = nullptr;
 // Upload endpoints: multipart only. The stock FunctionRequestHandler also claims raw bodies, and the
 // library's raw loop then blocks or crashes on clients that send a non-multipart POST (digest preflight).
+static void reqReset();
 class UploadHandler : public RequestHandler {
 public:
     UploadHandler(const char *uri, std::function<void()> fn, std::function<void()> ufn) : uri_(uri), fn_(fn), ufn_(ufn) {}
-    bool canHandle(HTTPMethod m, String uri) override { return m == HTTP_POST && uri == uri_; }
+    bool canHandle(HTTPMethod m, String uri) override { bool mine = m == HTTP_POST && uri == uri_; if (mine) reqReset(); return mine; }   // asked once per request, before its body is read: a cancelled upload leaves nothing behind for the next
     bool canUpload(String uri) override { return uri == uri_; }
     bool canRaw(String) override { return false; }
     bool handle(WebServer &, HTTPMethod, String) override { fn_(); return true; }
@@ -39,25 +39,28 @@ static bool otaOk = false;
 static uint32_t uploadBytes = 0;
 static bool uploadOver = false, uploadRejected = false;
 static bool uploadFailed = false;
+// One request can carry several files. These hold the outcome of the whole request; the per-file flags above are
+// reset as each file starts, which used to let a good last file hide a failed first one.
+static bool reqAnyFile = false, reqOver = false, reqFailed = false, reqRejected = false;
+static void reqReset() { reqAnyFile = reqOver = reqFailed = reqRejected = false; }
 static uint32_t uploadLastAt = 0;        // millis of the last chunk, releases the display hold if a client vanishes
 static const char *SHARES_FILE = "/adrn/shares.txt";
 static const char *TEXT_FILE = "/adrn/share.txt";
 
 static const char PAGE[] PROGMEM = R"HTML(<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>ADRN</title><link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='14' fill='%23111'/><path d='M17 47 32 18 47 47' fill='none' stroke='%23fff' stroke-width='7' stroke-linecap='round' stroke-linejoin='round'/><path d='M24 38h16' stroke='%23fff' stroke-width='7' stroke-linecap='round'/></svg>"><style>body{font-family:system-ui,sans-serif;margin:0;background:#f4f4f4;color:#111}header{background:#111;color:#fff;padding:14px 20px;font-size:20px;display:flex;justify-content:space-between}
+<title>ADRN by Pentapod</title><link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='14' fill='%23111'/><path d='M17 47 32 18 47 47' fill='none' stroke='%23fff' stroke-width='7' stroke-linecap='round' stroke-linejoin='round'/><path d='M24 38h16' stroke='%23fff' stroke-width='7' stroke-linecap='round'/></svg>"><style>body{font-family:system-ui,sans-serif;margin:0;background:#f4f4f4;color:#111}header{background:#111;color:#fff;padding:14px 20px;font-size:20px;display:flex;justify-content:space-between}
 header{align-items:center}.brand{display:flex;align-items:center;gap:10px;font-weight:600;letter-spacing:.18em}header a{color:#ccc;margin-left:14px;font-size:15px}main{max-width:900px;margin:20px auto;padding:0 12px}section{background:#fff;border-radius:10px;padding:16px;margin-bottom:16px;box-shadow:0 1px 3px #0002}
 h2{margin:0 0 12px;font-size:17px}table{width:100%;border-collapse:collapse}td{padding:6px 4px;border-bottom:1px solid #eee;vertical-align:top}a{color:#06c;text-decoration:none}
 button{padding:6px 12px;border:1px solid #888;border-radius:6px;background:#fff;cursor:pointer}button.d{color:#b00}#path{font-family:monospace}
 .st td:first-child{color:#666;width:34%}progress{width:100%}textarea{width:100%;box-sizing:border-box;height:120px;font:15px monospace}pre{background:#111;color:#ddd;padding:10px;border-radius:6px;max-height:360px;overflow:auto;font-size:12px}
 input[type=text],input[type=password]{padding:6px;border:1px solid #aaa;border-radius:6px}img#scr{max-width:100%;border:1px solid #ccc}.m{color:#666;font-size:13px}</style></head><body>
-<header><span class="brand"><svg viewBox="0 0 64 64" width="28" height="28"><rect width="64" height="64" rx="14" fill="#fff"/><path d="M17 47 32 18 47 47" fill="none" stroke="#111" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/><path d="M24 38h16" stroke="#111" stroke-width="7" stroke-linecap="round"/></svg>ADRN</span><span><a href="#files">Files</a><a href="#shares">Share</a><a href="#monitor">Monitor</a><a href="#text">Text</a><a href="#screen">Screen</a><a href="#logs">Logs</a><a href="#settings">Settings</a></span></header><main>
+<header><span class="brand"><svg viewBox="0 0 64 64" width="28" height="28"><rect width="64" height="64" rx="14" fill="#fff"/><path d="M17 47 32 18 47 47" fill="none" stroke="#111" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/><path d="M24 38h16" stroke="#111" stroke-width="7" stroke-linecap="round"/></svg>ADRN</span><span><a href="#files">Files</a><a href="#shares">Share</a><a href="#text">Text</a><a href="#screen">Screen</a><a href="#logs">Logs</a><a href="#settings">Settings</a></span></header><main>
 <section><h2>Status</h2><table class="st" id="status"></table></section>
 <section id="files"><h2>Files <span id="path"></span></h2><div style="margin-bottom:10px"><button onclick="up()">&#8593; Up</button> <button onclick="mk()">New folder</button>
 <input type="file" id="f" multiple style="margin-left:12px"><button onclick="upload()">Upload here</button><progress id="p" value="0" max="100" style="display:none"></progress></div><table id="filesT"></table></section>
 <section id="shares"><h2>Share links</h2><p class="m">Anyone with a link can download without a password until it expires. Create one with the Share button next to a file or folder.</p><table id="sharesT"></table></section>
 <section id="text"><h2>Text share</h2><p class="m">Text saved here appears in the Share app on the device, and text sent from the device appears here.</p><textarea id="txt"></textarea><div style="margin-top:8px"><button onclick="saveText()">Save to device</button> <button onclick="loadText()">Reload</button> <span id="txts" class="m"></span></div></section>
 <section id="mesh"><h2>Mesh</h2><div id="meshS" class="m"></div><p><select id="mthread" onchange="meshv()"></select></p><table id="meshT"></table><p><input type="text" id="mtxt" placeholder="message" size="40" maxlength="160"> <button onclick="msend()">Send</button></p><table id="nodeT"></table></section>
-<section id="monitor"><h2>Monitor</h2><table id="monT"></table><p><select id="mtype"><option value="h">Web page (HTTP/HTTPS)</option><option value="t">TCP port</option><option value="p">Ping</option></select> <input type="text" id="mtarget" placeholder="https://host/ or host:port or host" size="34"> <input type="text" id="mname" placeholder="name" size="14"> every <select id="mint"><option>1</option><option selected>5</option><option>15</option><option>60</option></select> min <input type="text" id="mexp" placeholder="expect text (optional)" size="18"> <label><input type="checkbox" id="mins"> skip TLS check</label> <button onclick="madd()">Add</button> <button onclick="mrun(-1)">Check all now</button></p></section>
 <section id="screen"><h2>Screen</h2><button onclick="shot()">Capture</button> <span class="m">what the e-paper shows right now</span><br><br><img id="scr" alt=""></section>
 <section id="logs"><h2>Logs</h2><button onclick="slog()">Device log</button> <button onclick="alog()">Access log</button><pre id="logp"></pre></section>
 <section id="settings"><h2>Settings</h2>
@@ -65,16 +68,18 @@ input[type=text],input[type=password]{padding:6px;border:1px solid #aaa;border-r
 <p><b>Backup</b> <a href="/api/settings" download="adrn-settings.txt"><button>Download settings</button></a> <input type="file" id="sf" accept=".txt"> <button onclick="restore()">Restore</button> <span id="sfs" class="m"></span><br><span class="m">Includes Wi-Fi networks and passwords, web options, calibration and keyboard pairing. Not the web password or share links.</span></p>
 <p><b>Firmware update</b> <input type="file" id="fw" accept=".bin"> <button onclick="ota()">Flash</button> <span id="otas"></span></p>
 <p class="m">Drop box: <span id="dropi"></span></p></section>
+<p class="m" style="text-align:center">ADRN by Pentapod &middot; <a href="https://pentapod.io" rel="noopener">pentapod.io</a> &middot; free and open source</p>
 </main><script>
 let cur='/';
 async function j(u,o){const r=await fetch(u,o);if(!r.ok)throw new Error(await r.text());return r.json()}
 async function t(u,o){const r=await fetch(u,o);const x=await r.text();if(!r.ok)throw new Error(x);return x}
-function esc(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function enc(s){return encodeURIComponent(s).replace(/['()!*]/g,c=>'%'+c.charCodeAt(0).toString(16))}
 async function status(){const s=await j('/api/status');const tb=document.getElementById('status');tb.innerHTML='';for(const k in s)tb.innerHTML+=`<tr><td>${esc(k)}</td><td>${esc(s[k])}</td></tr>`;
 document.getElementById('dropi').innerHTML=s.dropbox==='on'?`enabled at <a href="/drop" target="_blank">${location.origin}/drop</a>`:'disabled (enable in Web server options on the device)'}
 async function list(p){cur=p;document.getElementById('path').textContent=p;const d=await j('/api/list?path='+encodeURIComponent(p));const tb=document.getElementById('filesT');tb.innerHTML='';
-for(const e of d){const n=esc(e.name);const full=(p==='/'?'':p)+'/'+e.name;const sh=`<button onclick="share('${esc(full)}')">Share</button>`;tb.innerHTML+=e.dir?`<tr><td><a href="#" onclick="list('${esc(full)}');return false">&#128193; ${n}</a></td><td></td><td>${sh} <button class="d" onclick="del('${esc(full)}')">Delete</button></td></tr>`
-:`<tr><td><a href="/api/download?path=${encodeURIComponent(full)}">${n}</a></td><td>${(e.size/1024).toFixed(1)} KB</td><td>${sh} <button class="d" onclick="del('${esc(full)}')">Delete</button></td></tr>`}}
+for(const e of d){const n=esc(e.name);const full=(p==='/'?'':p)+'/'+e.name;const q=`decodeURIComponent('${enc(full)}')`;const sh=`<button onclick="share(${q})">Share</button>`;tb.innerHTML+=e.dir?`<tr><td><a href="#" onclick="list(${q});return false">&#128193; ${n}</a></td><td></td><td>${sh} <button class="d" onclick="del(${q})">Delete</button></td></tr>`
+:`<tr><td><a href="/api/download?path=${encodeURIComponent(full)}">${n}</a></td><td>${(e.size/1024).toFixed(1)} KB</td><td>${sh} <button class="d" onclick="del(${q})">Delete</button></td></tr>`}}
 function up(){if(cur==='/')return;list(cur.substring(0,cur.lastIndexOf('/'))||'/')}
 async function mk(){const n=prompt('Folder name');if(!n)return;await fetch('/api/mkdir?path='+encodeURIComponent((cur==='/'?'':cur)+'/'+n),{method:'POST'});list(cur)}
 async function del(p){if(!confirm('Delete '+p+'?'))return;await fetch('/api/delete?path='+encodeURIComponent(p),{method:'POST'});list(cur)}
@@ -89,12 +94,6 @@ if(sel.options.length!=d.threads.length){sel.innerHTML=d.threads.map(t=>`<option
 document.getElementById('meshT').innerHTML=d.messages.map(m=>`<tr><td class="m">${esc(m.time)}</td><td><b>${esc(m.from)}</b>${m.out&&m.acked?' &#10003;':''}</td><td>${esc(m.text)}</td></tr>`).join('')||'<tr><td class="m">No messages yet</td></tr>';
 document.getElementById('nodeT').innerHTML=d.nodes.map(n=>`<tr><td><b>${esc(n.name)}</b> <span class="m">${esc(n.id)}</span></td><td class="m">${esc(n.heard)}, ${esc(n.detail)}</td></tr>`).join('')}
 async function msend(){const t=document.getElementById('mtxt');if(!t.value)return;try{await t2('/api/mesh/send?thread='+encodeURIComponent(document.getElementById('mthread').value),{method:'POST',body:t.value});t.value='';setTimeout(meshv,500)}catch(e){alert(e.message)}}
-async function mon(){const d=await j('/api/monitor');const tb=document.getElementById('monT');tb.innerHTML=d.length?'':'<tr><td class="m">No checks yet</td></tr>';
-for(const c of d){tb.innerHTML+=`<tr><td>${c.known?(c.up?'&#9679; up':'<b style="color:#b00">&#9679; DOWN</b>'):'&#9675; pending'}</td><td><b>${esc(c.name)}</b><br><span class="m">${esc(c.type)} ${esc(c.target)} every ${c.interval} min</span></td><td>${c.known?(c.up?c.latency+' ms':esc(c.error)):''}<br><span class="m">${c.uptime}% of ${c.runs}</span></td><td><button onclick="mrun(${c.i})">Check</button> <button class="d" onclick="mdel(${c.i})">Delete</button></td></tr>`}}
-async function madd(){const q=new URLSearchParams({type:document.getElementById('mtype').value,target:document.getElementById('mtarget').value,name:document.getElementById('mname').value,interval:document.getElementById('mint').value,expect:document.getElementById('mexp').value,insecure:document.getElementById('mins').checked?1:0});
-try{await t('/api/monitor/add?'+q,{method:'POST'});document.getElementById('mtarget').value='';document.getElementById('mname').value='';setTimeout(mon,1500);mon()}catch(e){alert(e.message)}}
-async function mdel(i){if(!confirm('Delete this check?'))return;await fetch('/api/monitor/del?i='+i,{method:'POST'});mon()}
-async function mrun(i){await fetch('/api/monitor/run?i='+i,{method:'POST'});setTimeout(mon,4000)}
 async function loadText(){document.getElementById('txt').value=await t('/api/text');document.getElementById('txts').textContent='loaded'}
 async function saveText(){await t('/api/text',{method:'POST',body:document.getElementById('txt').value});document.getElementById('txts').textContent='saved '+new Date().toLocaleTimeString()}
 function shot(){document.getElementById('scr').src='/api/screen.png?'+Date.now()}
@@ -106,7 +105,7 @@ try{s.textContent=await t('/api/password',{method:'POST',body:a});alert('Passwor
 async function restore(){const f=document.getElementById('sf').files[0];if(!f)return;if(!confirm('Restore settings from '+f.name+'? The device restarts afterwards.'))return;document.getElementById('sfs').textContent=await t('/api/settings',{method:'POST',body:await f.text()})}
 function ota(){const f=document.getElementById('fw').files[0];if(!f)return;if(!confirm('Flash '+f.name+'?'))return;const fd=new FormData();fd.append('firmware',f,f.name);const s=document.getElementById('otas');s.textContent='Uploading...';
 fetch('/api/ota',{method:'POST',body:fd}).then(r=>r.text()).then(x=>s.textContent=x).catch(e=>s.textContent='Failed: '+e)}
-status();list(cur);shares();loadText();mon();meshv();setInterval(status,15000);setInterval(mon,30000);setInterval(meshv,20000);
+status();list(cur);shares();loadText();meshv();setInterval(status,15000);setInterval(meshv,20000);
 </script></body></html>)HTML";
 
 static const char DROP_PAGE[] PROGMEM = R"HTML(<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Drop a file</title>
@@ -115,18 +114,33 @@ button{padding:10px 18px;border:1px solid #888;border-radius:6px;background:#fff
 <h2>Send a file to this device</h2><p>Pick one or more files and press Send. You cannot see what is on the device.</p>
 <input type="file" id="f" multiple><br><br><button onclick="go()">Send</button><progress id="p" value="0" max="100" style="display:none"></progress><p id="s"></p>
 <script>function go(){const fs=document.getElementById('f').files;if(!fs.length)return;const fd=new FormData();for(const f of fs)fd.append('file',f,f.name);const x=new XMLHttpRequest();const p=document.getElementById('p');p.style.display='block';
-x.upload.onprogress=e=>p.value=e.loaded/e.total*100;x.onload=()=>{p.style.display='none';document.getElementById('s').textContent=x.status===200?'Sent, thank you.':'Failed: '+x.responseText};x.open('POST','/drop');x.send(fd)}</script></main></body></html>)HTML";
+x.upload.onprogress=e=>p.value=e.loaded/e.total*100;x.onload=()=>{p.style.display='none';document.getElementById('s').textContent=x.status===200?'Sent, thank you.':'Failed: '+x.responseText};x.open('POST','/drop');x.send(fd)}</script><p style="color:#666;font-size:13px">ADRN by Pentapod &middot; pentapod.io</p></main></body></html>)HTML";
 
 // ---- helpers ----
 static String clientIp() { return server->client().remoteIP().toString(); }
-static bool scopeOk() {
+// Is this client on a network the server is set to serve? No reply is sent here: upload parts are handled before
+// the request's own handler runs, and they must refuse the data without answering.
+static bool scopeAllowed() {
     uint8_t sc = web.options().scope; if (sc == 0) return true;
     bool viaAp = wifi.apActive() && server->client().localIP() == WiFi.softAPIP();
-    if ((sc == 1 && viaAp) || (sc == 2 && !viaAp)) { server->send(403, "text/plain", "not served on this network"); web.logAccess(clientIp().c_str(), server->uri(), 403); return false; }
-    return true;
+    return !((sc == 1 && viaAp) || (sc == 2 && !viaAp));
+}
+static bool scopeOk() {
+    if (scopeAllowed()) return true;
+    server->send(403, "text/plain", "not served on this network"); web.logAccess(clientIp().c_str(), server->uri(), 403); return false;
+}
+// A page on another site can make the browser send a POST here with the saved login attached (delete files,
+// restore settings, flash firmware). Browsers put the calling site in the Origin header on such requests, so a
+// POST whose Origin is not this device is refused. Programs like curl send no Origin and are not affected.
+static bool sameOrigin() {
+    if (server->method() == HTTP_GET) return true;
+    String o = server->header("Origin"); if (o.isEmpty()) return true;
+    int s = o.indexOf("://"); String host = s >= 0 ? o.substring(s + 3) : o;
+    return host.equalsIgnoreCase(server->hostHeader());
 }
 static bool auth() {
     if (!scopeOk()) return false;
+    if (!sameOrigin()) { server->send(403, "text/plain", "request from another site refused"); web.logAccess(clientIp().c_str(), server->uri(), 403); return false; }
     if (!server->authenticate(WebService::USER, web.password().c_str())) {
         if (server->hasHeader("Authorization")) web.logAccess(clientIp().c_str(), server->uri(), 401);
         server->requestAuthentication(DIGEST_AUTH, "ADRN"); return false;
@@ -134,7 +148,7 @@ static bool auth() {
     web.touchActivity(); web.logAccess(clientIp().c_str(), server->uri(), 200);
     return true;
 }
-static bool authQuiet() { return server->authenticate(WebService::USER, web.password().c_str()); }
+static bool authQuiet() { return scopeAllowed() && sameOrigin() && server->authenticate(WebService::USER, web.password().c_str()); }
 static bool safePath(const String &p, String &out) {
     if (!p.startsWith("/") || p.indexOf("..") >= 0 || p.indexOf('\\') >= 0) return false;
     out = p; while (out.length() > 1 && out.endsWith("/")) out.remove(out.length() - 1);
@@ -143,14 +157,39 @@ static bool safePath(const String &p, String &out) {
 // raw request body: WebServer exposes it as "plain" unless the content type looked like a form
 static String bodyText() { if (server->hasArg("plain")) return server->arg("plain"); if (server->args() > 0 && server->arg(0).isEmpty()) return server->argName(0); return server->arg(0); }
 static bool writable() { if (web.options().readOnly) { server->send(403, "text/plain", "read-only"); return false; } return true; }
-static String jsonEsc(String s) { s.replace("\\", "\\\\"); s.replace("\"", "\\\""); s.replace("\n", "\\n"); return s; }
-static String htmlEsc(String s) { s.replace("&", "&amp;"); s.replace("<", "&lt;"); s.replace(">", "&gt;"); s.replace("\"", "&quot;"); return s; }
-static String safeFileName(String n) { int s = n.lastIndexOf('/'); if (s >= 0) n = n.substring(s + 1); n.replace("..", "_"); n.replace("\\", "_"); if (n.isEmpty()) n = "file"; return n; }
+// names and message text come from uploads and from the radio: every control character is escaped, or one
+// crafted name makes the whole reply invalid JSON
+static String jsonEsc(const String &s) {
+    String o; o.reserve(s.length() + 8);
+    for (size_t i = 0; i < s.length(); i++) {
+        unsigned char c = s[i];
+        if (c == '"' || c == '\\') { o += '\\'; o += (char)c; }
+        else if (c == '\n') o += "\\n";
+        else if (c < 0x20) { char u[8]; snprintf(u, sizeof u, "\\u%04x", c); o += u; }
+        else o += (char)c;
+    }
+    return o;
+}
+static String htmlEsc(String s) { s.replace("&", "&amp;"); s.replace("<", "&lt;"); s.replace(">", "&gt;"); s.replace("\"", "&quot;"); s.replace("'", "&#39;"); return s; }
+static String urlEnc(const String &s) {
+    String o; char h[4];
+    for (size_t i = 0; i < s.length(); i++) { unsigned char c = s[i]; if (isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~') o += (char)c; else { snprintf(h, sizeof h, "%%%02X", c); o += h; } }
+    return o;
+}
+// file name from an upload (the drop box takes them from anyone): no path parts, no characters that mean
+// something in HTML, script or a header
+static String safeFileName(String n) {
+    int s = n.lastIndexOf('/'); if (s >= 0) n = n.substring(s + 1);
+    n.replace("..", "_");
+    for (size_t i = 0; i < n.length(); i++) { unsigned char c = n[i]; if (c < 0x20 || c == 0x7F || strchr("\\'\"<>&`:*?|", c)) n.setCharAt(i, '_'); }
+    if (n.length() > 120) n = n.substring(0, 60) + n.substring(n.length() - 60);
+    if (n.isEmpty()) n = "file"; return n;
+}
 static String fmtTime(uint32_t t) { if (!t) return "never"; time_t tt = t; struct tm tm; localtime_r(&tt, &tm); char b[24]; strftime(b, sizeof b, "%Y-%m-%d %H:%M", &tm); return b; }
 static const char *mimeFor(const String &p) {
     String l = p; l.toLowerCase();
     if (l.endsWith(".txt") || l.endsWith(".md")) return "text/plain; charset=utf-8";
-    if (l.endsWith(".html") || l.endsWith(".htm")) return "text/html";
+    if (l.endsWith(".html") || l.endsWith(".htm") || l.endsWith(".svg") || l.endsWith(".xhtml")) return "text/plain; charset=utf-8";   // a shared page must not run script from this device's address
     if (l.endsWith(".pdf")) return "application/pdf";
     if (l.endsWith(".epub")) return "application/epub+zip";
     if (l.endsWith(".jpg") || l.endsWith(".jpeg")) return "image/jpeg";
@@ -163,12 +202,12 @@ static uint32_t nowEpoch() { time_t n = time(nullptr); return n > 1600000000 ? (
 // ---- options ----
 void WebService::loadOptions() {
     Preferences p; if (!p.begin("adrn", true)) return;
-    opt_.name = p.getString("web_name", "adrn"); if (opt_.name.isEmpty()) opt_.name = "adrn";
+    opt_.name = p.isKey("web_name") ? p.getString("web_name", "adrn") : String("adrn"); if (opt_.name.isEmpty()) opt_.name = "adrn";
     opt_.shareBooks = p.getBool("web_books", true); opt_.shareNotes = p.getBool("web_notes", true); opt_.sharePictures = p.getBool("web_pics", true); opt_.shareAll = p.getBool("web_all", false);
     opt_.readOnly = p.getBool("web_ro", false); opt_.allowOta = p.getBool("web_ota", true); opt_.autoStart = p.getBool("web_auto", false);
     opt_.port = p.getUShort("web_port", 80); if (!opt_.port) opt_.port = 80;
     opt_.scope = p.getUChar("web_scope", 0); opt_.idleOffMin = p.getUShort("web_idle", 0);
-    opt_.uploadDir = p.getString("web_updir", "/books"); if (!opt_.uploadDir.startsWith("/")) opt_.uploadDir = "/books";
+    opt_.uploadDir = p.isKey("web_updir") ? p.getString("web_updir", "/books") : String("/books"); if (!opt_.uploadDir.startsWith("/")) opt_.uploadDir = "/books";
     opt_.uploadCapMB = p.getUShort("web_upcap", 0); opt_.dropBox = p.getBool("web_drop", false);
     p.end();
 }
@@ -278,6 +317,13 @@ bool WebService::importSettings(const String &text) {
         int a = line.indexOf('\t'), b = line.indexOf('\t', a + 1); if (a != 1 || b < 0) continue;
         String key = line.substring(2, b), val = unescLine(line.substring(b + 1)); char t = line[0];
         if (key.length() > 15) continue;
+        // only what a backup holds: a restore must not be a way to set the web password or any other key
+        auto in = [&](const char *const *list, size_t n) { for (size_t i = 0; i < n; i++) if (key == list[i]) return true; return false; };
+        #define LIST(a) a, sizeof a / sizeof a[0]
+        bool known = t == 'S' ? in(LIST(BACKUP_STR)) : t == 'B' ? in(LIST(BACKUP_BOOL)) : t == 'I' ? in(LIST(BACKUP_INT)) : t == 'W' ? in(LIST(BACKUP_U16)) : t == 'C' ? in(LIST(BACKUP_U8)) : (t == 'K' && key == "wifi_known");
+        #undef LIST
+        if (!known) { Log.printf("[web] restore: key %s skipped\n", key.c_str()); continue; }
+        if (t == 'S' && key == "upd_url" && val.length() && !val.startsWith("https://")) continue;
         if (t == 'S') p.putString(key.c_str(), val); else if (t == 'B') p.putBool(key.c_str(), val == "1"); else if (t == 'I') p.putInt(key.c_str(), val.toInt());
         else if (t == 'W') p.putUShort(key.c_str(), val.toInt()); else if (t == 'C') p.putUChar(key.c_str(), val.toInt());
         else if (t == 'K' && key == "wifi_known") p.putBytes("wifi_known", val.c_str(), val.length()); else continue;
@@ -300,6 +346,8 @@ static void sendScreenPng() {
     const uint32_t nblocks = (raw + 65534) / 65535;
     const uint32_t zlen = 2 + nblocks * 5 + raw + 4;
     const uint32_t total = 8 + 25 + (12 + zlen) + 12;
+    uint8_t *row = (uint8_t *)malloc(rowBytes);
+    if (!row) { server->send(503, "text/plain", "out of memory"); return; }   // before the image header goes out
     server->setContentLength(total); server->send(200, "image/png", "");
     WiFiClient cl = server->client(); PngOut o{ &cl, 0, 1, 0 };
     static const uint8_t SIG[8] = { 0x89, 'P', 'N', 'G', 13, 10, 26, 10 }; pngRaw(o, SIG, 8);
@@ -308,7 +356,6 @@ static void sendScreenPng() {
     uint8_t ih[8]; be32(ih, zlen); memcpy(ih + 4, "IDAT", 4); pngRaw(o, ih, 8);
     o.crc = esp_rom_crc32_le(0, (const uint8_t *)"IDAT", 4);
     uint8_t zh[2] = { 0x78, 0x01 }; pngChunkData(o, zh, 2);
-    uint8_t *row = (uint8_t *)malloc(rowBytes);
     uint32_t left = raw, blockLeft = 0;
     for (int ry = 0; ry < H; ry++) {
         row[0] = 0;
@@ -357,6 +404,7 @@ static void handleShareLink() {
     // /s/<token>[/sub/path]
     String u = server->urlDecode(server->uri()); String rest = u.substring(3); int sl = rest.indexOf('/');
     String token = sl < 0 ? rest : rest.substring(0, sl); String sub = sl < 0 ? "" : rest.substring(sl);
+    while (sub.endsWith("/")) sub.remove(sub.length() - 1);   // "/s/token/" is the shared folder itself
     const ShareLink *link = nullptr; for (auto &s : web.shares()) if (s.token == token) link = &s;
     uint32_t now = nowEpoch();
     if (!link || (link->expires && now && link->expires < now) || sub.indexOf("..") >= 0 || sub.indexOf('\\') >= 0) { server->send(404, "text/plain", "link not found or expired"); web.logAccess(clientIp().c_str(), u, 404); return; }
@@ -366,18 +414,20 @@ static void handleShareLink() {
     if (f.isDirectory()) {
         String base = "/s/" + token + sub; if (base.endsWith("/")) base.remove(base.length() - 1);
         String html = "<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>Shared folder</title><style>body{font-family:system-ui,sans-serif;max-width:700px;margin:30px auto;padding:0 12px}li{padding:6px 0;border-bottom:1px solid #eee;list-style:none}a{color:#06c;text-decoration:none}</style></head><body><h2>" + htmlEsc(path.substring(path.lastIndexOf('/') + 1)) + "</h2>";
-        if (!sub.isEmpty()) html += "<p><a href='" + base.substring(0, base.lastIndexOf('/')) + "'>&#8593; up</a></p>";
+        String baseHref; { int st = 0; while (st < (int)base.length()) { int e = base.indexOf('/', st); if (e < 0) e = base.length(); baseHref += urlEnc(base.substring(st, e)); if (e < (int)base.length()) baseHref += '/'; st = e + 1; } }
+        if (!sub.isEmpty()) html += "<p><a href='" + baseHref.substring(0, baseHref.lastIndexOf('/')) + "'>&#8593; up</a></p>";
         html += "<ul>";
         for (File e = f.openNextFile(); e; e = f.openNextFile()) {
             String n = e.name(); int s2 = n.lastIndexOf('/'); if (s2 >= 0) n = n.substring(s2 + 1);
             if (n == "System Volume Information") continue;
-            html += "<li><a href='" + base + "/" + n + "'>" + (e.isDirectory() ? "&#128193; " : "") + htmlEsc(n) + "</a>" + (e.isDirectory() ? "" : "  <small>" + String(e.size() / 1024) + " KB</small>") + "</li>";
+            html += "<li><a href='" + baseHref + "/" + urlEnc(n) + "'>" + (e.isDirectory() ? "&#128193; " : "") + htmlEsc(n) + "</a>" + (e.isDirectory() ? "" : "  <small>" + String(e.size() / 1024) + " KB</small>") + "</li>";
             e.close();
         }
-        html += "</ul><p><small>Shared from ADRN" + String(link->expires ? ", link expires " + fmtTime(link->expires) : "") + "</small></p></body></html>";
-        f.close(); server->send(200, "text/html", html); return;
+        html += "</ul><p><small>Shared from ADRN by Pentapod" + String(link->expires ? ", link expires " + fmtTime(link->expires) : "") + "</small></p></body></html>";
+        f.close(); server->sendHeader("X-Content-Type-Options", "nosniff"); server->send(200, "text/html", html); return;
     }
-    server->sendHeader("Content-Disposition", "inline; filename=\"" + path.substring(path.lastIndexOf('/') + 1) + "\"");
+    server->sendHeader("X-Content-Type-Options", "nosniff");
+    server->sendHeader("Content-Disposition", "inline; filename=\"" + safeFileName(path.substring(path.lastIndexOf('/') + 1)) + "\"");
     server->streamFile(f, mimeFor(path)); f.close();
 }
 
@@ -404,16 +454,18 @@ static bool uploadFlush() {
 }
 static void uploadDrop(const char *why) {
     if (uploadFile) { String n = uploadFile.path(); uploadFile.close(); SD.remove(n); }
-    uploadBufLen = 0; uploadFailed = true; Log.printf("[web] %s, upload dropped\n", why);
+    uploadBufLen = 0; uploadFailed = true; reqFailed = true; Log.printf("[web] %s, upload dropped\n", why);
 }
 
-static void uploadChunk(const String &dir, bool allowed) {
+// defaultCapMB applies when no size cap is set (the drop box takes files from anyone: never unlimited)
+static void uploadChunk(const String &dir, bool allowed, uint16_t defaultCapMB = 0) {
     if (!server->inUpload()) return;
     HTTPUpload &u = server->upload();
     if (u.status == UPLOAD_FILE_START) {
         uploadBytes = 0; uploadFlushed = 0; uploadBufLen = 0; uploadOver = false; uploadFailed = false; uploadRejected = !allowed;
-        if (!allowed) return;
+        reqAnyFile = true; if (!allowed) { reqRejected = true; return; }
         if (!uploadBuf) uploadBuf = (uint8_t *)ps_malloc(UPLOAD_BUF);
+        if (!uploadBuf) { uploadDrop("no memory for the upload buffer"); return; }
         display.hold(true); uploadLastAt = millis();
         if (!SD.exists(dir)) SD.mkdir(dir);
         uploadFile = SD.open((dir == "/" ? "" : dir) + "/" + safeFileName(u.filename), FILE_WRITE);
@@ -421,12 +473,12 @@ static void uploadChunk(const String &dir, bool allowed) {
     } else if (u.status == UPLOAD_FILE_WRITE) {
         if (!uploadFile || uploadFailed) return;
         uploadBytes += u.currentSize; uploadLastAt = millis();
-        uint32_t cap = (uint32_t)web.options().uploadCapMB * 1024UL * 1024UL;
-        if (cap && uploadBytes > cap) { if (!uploadOver) { uploadOver = true; String n = uploadFile.path(); uploadFile.close(); SD.remove(n); Log.println("[web] upload over cap, dropped"); } return; }
+        uint32_t cap = (uint32_t)(web.options().uploadCapMB ? web.options().uploadCapMB : defaultCapMB) * 1024UL * 1024UL;
+        if (cap && uploadBytes > cap) { if (!uploadOver) { uploadOver = true; reqOver = true; String n = uploadFile.path(); uploadFile.close(); SD.remove(n); Log.println("[web] upload over cap, dropped"); } return; }
         size_t off = 0;
         while (off < u.currentSize) {
             size_t n = min(UPLOAD_BUF - uploadBufLen, (size_t)u.currentSize - off);
-            if (uploadBuf) memcpy(uploadBuf + uploadBufLen, u.buf + off, n); uploadBufLen += n; off += n;
+            memcpy(uploadBuf + uploadBufLen, u.buf + off, n); uploadBufLen += n; off += n;
             if (uploadBufLen == UPLOAD_BUF && !uploadFlush()) { uploadDrop("write failed"); return; }
         }
     } else if (u.status == UPLOAD_FILE_END) {
@@ -442,7 +494,8 @@ void WebService::start() {
     if (running_) return;
     if (WiFi.getMode() == WIFI_MODE_NULL) WiFi.mode(WIFI_STA);   // sockets need the network stack, even before a link exists
     if (!server) server = new AdrnServer(opt_.port);
-    server->on("/", HTTP_GET, []() { if (!auth()) return; server->send_P(200, "text/html", PAGE); });
+    { static const char *keep[] = { "Origin" }; server->collectHeaders(keep, 1); }
+    server->on("/", HTTP_GET, []() { if (!auth()) return; server->sendHeader("X-Frame-Options", "DENY"); server->sendHeader("X-Content-Type-Options", "nosniff"); server->send_P(200, "text/html", PAGE); });
     server->on("/api/status", HTTP_GET, []() {
         if (!auth()) return;
         BatteryInfo b = power.last(); GpsFix f = gps.fix();
@@ -490,9 +543,17 @@ void WebService::start() {
         File f = SD.open(p); bool dir = f && f.isDirectory(); if (f) f.close();
         server->send((dir ? SD.rmdir(p) : SD.remove(p)) ? 200 : 500, "text/plain", "ok");
     });
-    onUpload("/api/upload", []() { if (!auth() || !writable()) return; if (!server->hasArg("file") && uploadBytes == 0 && !uploadRejected && !uploadOver) { server->send(400, "text/plain", "multipart upload expected"); return; } if (uploadRejected) { server->send(400, "text/plain", "folder not shared"); return; } if (uploadFailed) { server->send(500, "text/plain", "could not write to the memory card"); return; } server->send(uploadOver ? 413 : 200, "text/plain", uploadOver ? "file larger than the upload cap" : "ok"); }, []() {
+    onUpload("/api/upload", []() {
+        bool any = reqAnyFile, over = reqOver, failed = reqFailed, rejected = reqRejected; reqReset();
+        if (!auth() || !writable()) return;
+        if (!any) { server->send(400, "text/plain", "multipart upload expected"); return; }
+        if (rejected) { server->send(400, "text/plain", "folder not shared"); return; }
+        if (failed) { server->send(500, "text/plain", "could not write to the memory card"); return; }
+        server->send(over ? 413 : 200, "text/plain", over ? "file larger than the upload cap" : "ok");
+    }, []() {
         bool ok = authQuiet() && !web.options().readOnly; String dir;
         if (ok && !safePath(server->arg("path"), dir)) ok = false;
+        if (ok && dir == "/" && !web.options().shareAll) ok = false;   // the top level is only a list of the shared folders: a file put there could not be seen or removed again
         uploadChunk(dir, ok);
     });
     // share links
@@ -527,22 +588,6 @@ void WebService::start() {
         server->send(200, "application/json", s + "]}");
     });
     server->on("/api/mesh/send", HTTP_POST, []() { if (!auth()) return; String body = bodyText(); body.trim(); if (body.isEmpty() || body.length() > 160) { server->send(400, "text/plain", "1 to 160 characters"); return; } String th = server->arg("thread"); if (th.isEmpty()) th = meshDefaultThread(); bool ok = meshSend(body, th); server->send(ok ? 200 : 503, "text/plain", ok ? "ok" : "radio not ready, mesh disabled or unknown contact"); });
-    // monitor
-    server->on("/api/monitor", HTTP_GET, []() {
-        if (!auth()) return; auto cs = monitor.checks(); String s = "["; bool first = true;
-        for (size_t i = 0; i < cs.size(); i++) { auto &c = cs[i]; uint32_t runs = c.okCount + c.failCount; if (!first) s += ","; first = false;
-            s += "{\"i\":" + String(i) + ",\"name\":\"" + jsonEsc(c.name) + "\",\"type\":\"" + (c.type == 'p' ? "ping" : c.type == 't' ? "tcp" : "http") + "\",\"target\":\"" + jsonEsc(c.target) + "\",\"interval\":" + String(c.intervalMin) + ",\"known\":" + (c.known ? "true" : "false") + ",\"up\":" + (c.up ? "true" : "false") + ",\"latency\":" + String(c.latencyMs) + ",\"error\":\"" + jsonEsc(c.error) + "\",\"runs\":" + String(runs) + ",\"uptime\":" + String(runs ? c.okCount * 100 / runs : 0) + "}"; }
-        server->send(200, "application/json", s + "]");
-    });
-    server->on("/api/monitor/add", HTTP_POST, []() {
-        if (!auth()) return; Check c; c.name = server->arg("name"); c.target = server->arg("target"); c.target.trim(); String ty = server->arg("type"); c.type = ty.length() ? ty[0] : 'h';
-        c.intervalMin = server->arg("interval").toInt(); if (!c.intervalMin) c.intervalMin = 5; c.expect = server->arg("expect"); c.insecure = server->arg("insecure") == "1";
-        if (c.name.isEmpty()) c.name = c.target;
-        if (c.type == 'h' && !c.target.startsWith("http")) { server->send(400, "text/plain", "URL must start with http:// or https://"); return; }
-        bool ok = monitor.add(c); server->send(ok ? 200 : 400, "text/plain", ok ? "ok" : "could not add (limit 24, or empty target)");
-    });
-    server->on("/api/monitor/del", HTTP_POST, []() { if (!auth()) return; server->send(monitor.remove(server->arg("i").toInt()) ? 200 : 400, "text/plain", "ok"); });
-    server->on("/api/monitor/run", HTTP_POST, []() { if (!auth()) return; int i = server->arg("i").toInt(); monitor.runNow(i < 0 ? SIZE_MAX : (size_t)i); server->send(200, "text/plain", "ok"); });
     // screenshot, logs, password, settings
     server->on("/api/screen.png", HTTP_GET, []() { if (!auth()) return; sendScreenPng(); });
     server->on("/api/log", HTTP_GET, []() { if (!auth()) return; server->send(200, "text/plain; charset=utf-8", Log.tail(12000)); });
@@ -571,10 +616,12 @@ void WebService::start() {
     // public: drop box
     server->on("/drop", HTTP_GET, []() { if (!scopeOk()) return; if (!web.options().dropBox) { server->send(404, "text/plain", "not found"); return; } web.logAccess(clientIp().c_str(), "/drop", 200); server->send_P(200, "text/html", DROP_PAGE); });
     onUpload("/drop", []() {
+        bool any = reqAnyFile, over = reqOver, failed = reqFailed, rejected = reqRejected; reqReset();
         if (!scopeOk()) return; if (!web.options().dropBox) { server->send(404, "text/plain", "not found"); return; }
-        web.touchActivity(); web.logAccess(clientIp().c_str(), "/drop upload", uploadOver ? 413 : 200);
-        server->send(uploadOver ? 413 : 200, "text/plain", uploadOver ? "file too large" : "ok");
-    }, []() { uploadChunk(web.options().uploadDir + "/drop", web.options().dropBox); });
+        int code = rejected ? 403 : failed ? 500 : over ? 413 : any ? 200 : 400;
+        web.touchActivity(); web.logAccess(clientIp().c_str(), "/drop upload", code);
+        server->send(code, "text/plain", code == 200 ? "ok" : code == 413 ? "file too large" : code == 500 ? "the file could not be stored" : code == 403 ? "not accepted" : "no file received");
+    }, []() { uploadChunk(web.options().uploadDir + "/drop", web.options().dropBox && scopeAllowed(), 100); });
     server->onNotFound([]() {
         if (server->uri().startsWith("/s/") && server->method() == HTTP_GET) { if (scopeOk()) handleShareLink(); return; }
         server->send(404, "text/plain", "not found");
@@ -582,7 +629,7 @@ void WebService::start() {
     server->begin();
     MDNS.begin(opt_.name.c_str()); MDNS.addService("http", "tcp", opt_.port);
     running_ = true; lastActivity_ = millis();
-    Log.printf("[web] started at %s  user %s  password %s\n", url().c_str(), USER, pass_.c_str());
+    Log.printf("[web] started at %s  user %s\n", url().c_str(), USER);   // the password is on the device screen, never in the log
 }
 void WebService::stop() { if (!running_) return; server->stop(); MDNS.end(); running_ = false; delete server; server = nullptr; Log.println("[web] stopped"); }
 void WebService::handle() { if (running_ && server) server->handleClient(); }

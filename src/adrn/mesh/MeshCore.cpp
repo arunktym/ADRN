@@ -69,13 +69,12 @@ bool MeshCore::seen(const Pkt &p, bool mark) { uint8_t h[8]; hashOf(p, h); for (
 bool MeshCore::transmit(Pkt &p) {
     if (!board.status().lora || !s_.enabled) return false;
     uint8_t raw[256]; size_t n = write(p, raw); if (n > 255) return false;
-    for (int tries = 0; tries < 8 && radio.channelBusy(); tries++) delay(120 + esp_random() % 200);
-    int st = radio.send(raw, n); if (st != 0) Log.printf("[mc] tx failed %d\n", st);
+    int st = radio.send(raw, n); if (st != 0) Log.println("[mc] packet not queued for sending");   // the radio task listens first, then transmits
     return st == 0;
 }
-void MeshCore::sendFlood(Pkt &p) { p.header = (p.header & ~3) | R_FLOOD; p.pathLen = (pathHash_ - 1) << 6; seen(p, true); hashOf(p, own_[ownPos_]); ownPos_ = (ownPos_ + 1) % 16; transmit(p); }
-void MeshCore::sendDirect(Pkt &p, const uint8_t *path, uint8_t pathLen) { p.header = (p.header & ~3) | R_DIRECT; p.pathLen = pathLen; memcpy(p.path, path, p.hashCount() * p.hashSize()); seen(p, true); transmit(p); }
-void MeshCore::sendZeroHop(Pkt &p) { p.header = (p.header & ~3) | R_DIRECT; p.pathLen = 0; seen(p, true); transmit(p); }
+bool MeshCore::sendFlood(Pkt &p) { p.header = (p.header & ~3) | R_FLOOD; p.pathLen = (pathHash_ - 1) << 6; seen(p, true); hashOf(p, own_[ownPos_]); ownPos_ = (ownPos_ + 1) % 16; return transmit(p); }
+bool MeshCore::sendDirect(Pkt &p, const uint8_t *path, uint8_t pathLen) { p.header = (p.header & ~3) | R_DIRECT; p.pathLen = pathLen; memcpy(p.path, path, p.hashCount() * p.hashSize()); seen(p, true); return transmit(p); }
+bool MeshCore::sendZeroHop(Pkt &p) { p.header = (p.header & ~3) | R_DIRECT; p.pathLen = 0; seen(p, true); return transmit(p); }
 
 // ---- identity / settings ----
 void MeshCore::begin() {
@@ -84,7 +83,7 @@ void MeshCore::begin() {
     if (p.begin("meshcore", false)) {
         if (p.getBytesLength("prv") == 64 && p.getBytesLength("pub") == 32) { p.getBytes("prv", prv_, 64); p.getBytes("pub", pub_, 32); haveId = true; }
         if (!haveId) { uint8_t seed[32]; esp_fill_random(seed, 32); ed25519_create_keypair(pub_, prv_, seed); p.putBytes("prv", prv_, 64); p.putBytes("pub", pub_, 32); Log.println("[mc] new identity created"); }
-        s_.name = p.getString("name", ""); s_.enabled = p.getBool("on", true); s_.shareLocation = p.getBool("loc", false); s_.advertHours = p.getUShort("advh", 0); s_.floodAdvert = p.getBool("advf", false);
+        s_.name = p.getString("name", ""); s_.enabled = p.getBool("on", false); s_.shareLocation = p.getBool("loc", false); s_.advertHours = p.getUShort("advh", 0); s_.floodAdvert = p.getBool("advf", false);
         p.end();
     }
     if (s_.name.isEmpty()) s_.name = "ADRN " + myId().substring(0, 4);
@@ -134,11 +133,21 @@ void MeshCore::loadContacts() {
 void MeshCore::clearContacts() { contacts_.clear(); SD.remove(CONTACTS_FILE); }
 
 // ---- messages ----
-void MeshCore::appendMessage(const McMessage &m) {
-    File f = SD.open(MSG_FILE, FILE_APPEND); if (!f) return; String t = m.text; t.replace("\n", " "); t.replace("\t", " ");
-    f.printf("%ld\t%c\t%s\t%d\t%s\t%s\n", (long)m.when, m.channel ? 'C' : 'D', m.peer.c_str(), m.outgoing ? (m.acked ? 2 : 1) : 0, m.sender.c_str(), t.c_str()); f.close();
+static void writeMessage(File &f, const McMessage &m) {
+    String t = m.text; t.replace("\n", " "); t.replace("\t", " ");
+    String sn = m.sender; sn.replace("\n", " "); sn.replace("\t", " ");   // the sender name comes off the air too
+    f.printf("%ld\t%c\t%s\t%d\t%s\t%s\n", (long)m.when, m.channel ? 'C' : 'D', m.peer.c_str(), m.outgoing ? (m.acked ? 2 : 1) : 0, sn.c_str(), t.c_str());
 }
+void MeshCore::appendMessage(const McMessage &m) { File f = SD.open(MSG_FILE, FILE_APPEND); if (!f) return; writeMessage(f, m); f.close(); }
+void MeshCore::saveMessages() {
+    File f = SD.open(MSG_FILE, FILE_WRITE); if (!f) return;
+    for (auto &m : msgs_) writeMessage(f, m);
+    f.close();
+}
+void MeshCore::presetChanged() { pathHash_ = LORA_PRESETS[loraPresetIndex()].pathHash; }
+void MeshCore::flush() { if (contactsDirty_) { saveContacts(); contactsDirty_ = 0; } }
 void MeshCore::loadMessages() {
+    if (!SD.exists(MSG_FILE)) return;                // no messages stored yet
     File f = SD.open(MSG_FILE); if (!f) return;
     if (f.size() > 200000) { f.seek(f.size() - 200000); f.readStringUntil('\n'); }
     while (f.available()) {
@@ -166,7 +175,7 @@ bool MeshCore::sendAdvert(bool flood) {
     uint8_t msg[32 + 4 + 32]; memcpy(msg, pub_, 32); memcpy(msg + 32, &ts, 4); memcpy(msg + 36, app, al);
     ed25519_sign(sig, msg, 36 + al, pub_, prv_);
     p.payloadLen = n;
-    if (flood) sendFlood(p); else sendZeroHop(p);
+    if (!(flood ? sendFlood(p) : sendZeroHop(p))) return false;
     lastAdvert_ = millis();
     Log.printf("[mc] advert sent (%s)\n", flood ? "flood" : "zero hop");
     return true;
@@ -180,8 +189,8 @@ bool MeshCore::sendText(const String &text, const String &contactId) {
     sha256((uint8_t *)&m.expectAck, 4, data, 5 + t.length(), pub_, 32);
     Pkt p; p.header = T_TXT << 2; p.payload[0] = c->pub[0]; p.payload[1] = pub_[0];
     p.payloadLen = 2 + encryptThenMac(secretFor(*c), p.payload + 2, data, 5 + t.length());
-    if (c->outPathLen != 0xFF) sendDirect(p, c->outPath, c->outPathLen); else sendFlood(p);
-    msgs_.push_back(m); appendMessage(m);
+    if (!(c->outPathLen != 0xFF ? sendDirect(p, c->outPath, c->outPathLen) : sendFlood(p))) return false;   // not queued: not stored as sent
+    msgs_.push_back(m); appendMessage(m); changes_++;
     return true;
 }
 bool MeshCore::sendChannel(const String &text, const String &channelName) {
@@ -190,8 +199,8 @@ bool MeshCore::sendChannel(const String &text, const String &channelName) {
     String body = s_.name + ": " + text; if (body.length() > MAX_TEXT) body = body.substring(0, MAX_TEXT);
     uint8_t data[5 + MAX_TEXT + 1]; uint32_t ts = time(nullptr); memcpy(data, &ts, 4); data[4] = 0; memcpy(data + 5, body.c_str(), body.length() + 1);
     Pkt p; p.header = T_GRP_TXT << 2; p.payload[0] = ch->hash; p.payloadLen = 1 + encryptThenMac(ch->secret, p.payload + 1, data, 5 + body.length());
-    sendFlood(p);
-    McMessage m; m.when = ts; m.peer = channelName; m.channel = true; m.outgoing = true; m.sender = s_.name; m.text = text; msgs_.push_back(m); appendMessage(m);
+    if (!sendFlood(p)) return false;
+    McMessage m; m.when = ts; m.peer = channelName; m.channel = true; m.outgoing = true; m.sender = s_.name; m.text = text; msgs_.push_back(m); appendMessage(m); changes_++;
     return true;
 }
 void MeshCore::sendPathReturn(McContact &c, const uint8_t *secret, const uint8_t *inPath, uint8_t inPathLen, uint8_t extraType, const uint8_t *extra, uint8_t extraLen, bool flood, const uint8_t *viaPath, uint8_t viaLen) {
@@ -215,15 +224,22 @@ void MeshCore::onAdvert(Pkt &p, float snr) {
     if (flags & 0x10) { if (al < i + 8) return; int32_t la, lo; memcpy(&la, app + i, 4); memcpy(&lo, app + i + 4, 4); lat = la / 1e6; lon = lo / 1e6; hasLoc = true; i += 8; }
     if (flags & 0x20) i += 2; if (flags & 0x40) i += 2;
     String name; if ((flags & 0x80) && al > i) { char b[33]; memcpy(b, app + i, al - i); b[al - i] = 0; name = b; }
+    for (size_t k = 0; k < name.length(); k++) if ((unsigned char)name[k] < 0x20 || name[k] == 0x7F) name.setCharAt(k, ' ');   // tabs and newlines would break the contact file
+    name.trim();
     if (name.isEmpty()) return;
     McContact *c = nullptr; for (auto &k : contacts_) if (!memcmp(k.pub, pub, 32)) c = &k;
     if (c && ts <= c->lastAdvert) return;   // replay
-    if (!c) { if (contacts_.size() >= 150) contacts_.erase(contacts_.begin()); McContact m; memcpy(m.pub, pub, 32); contacts_.push_back(m); c = &contacts_.back(); }
+    // a full table makes room by dropping the contact not heard for longest (it used to drop the first one ever added)
+    if (!c) { if (contacts_.size() >= 150) { size_t old = 0; for (size_t i = 1; i < contacts_.size(); i++) if (contacts_[i].lastHeard < contacts_[old].lastHeard) old = i; contacts_.erase(contacts_.begin() + old); } McContact m; memcpy(m.pub, pub, 32); contacts_.push_back(m); c = &contacts_.back(); }
     c->name = name; c->type = flags & 0x0F; if (hasLoc) { c->lat = lat; c->lon = lon; } c->lastAdvert = ts; c->lastHeard = time(nullptr); c->snr = snr; c->hops = p.hashCount();
-    contactsDirty_ = millis();
+    if (!contactsDirty_) contactsDirty_ = millis() | 1;
     Log.printf("[mc] advert from %s '%s' type %u, %u hops\n", c->id().c_str(), name.c_str(), c->type, c->hops);
 }
-void MeshCore::onAck(uint32_t crc) { for (auto &m : msgs_) if (m.outgoing && !m.channel && !m.acked && m.expectAck == crc) { m.acked = true; Log.printf("[mc] ack for message to %s\n", m.peer.c_str()); } }
+void MeshCore::onAck(uint32_t crc) {
+    bool any = false;
+    for (auto &m : msgs_) if (m.outgoing && !m.channel && !m.acked && (m.expectAck == crc || (m.expectAck2 && m.expectAck2 == crc))) { m.acked = true; any = true; Log.printf("[mc] ack for message to %s\n", m.peer.c_str()); }
+    if (any) { changes_++; saveMessages(); }      // "delivered" used to live in memory only and read "sending" again after every restart
+}
 void MeshCore::onPeerData(Pkt &p, float snr) {
     if (p.payloadLen < 4) return; uint8_t dest = p.payload[0], src = p.payload[1];
     if (dest != pub_[0]) return;
@@ -232,18 +248,19 @@ void MeshCore::onPeerData(Pkt &p, float snr) {
         uint8_t data[200]; int len = macThenDecrypt(secretFor(*c), data, p.payload + 2, p.payloadLen - 2);
         idx++;
         if (len <= 0) continue;
-        data[len] = 0; c->lastHeard = time(nullptr); c->snr = snr; c->hops = p.hashCount(); contactsDirty_ = millis();
+        data[len] = 0; c->lastHeard = time(nullptr); c->snr = snr; c->hops = p.hashCount(); if (!contactsDirty_) contactsDirty_ = millis() | 1;
         if (p.type() == T_TXT && len > 5) {
             uint32_t ts; memcpy(&ts, data, 4); uint8_t flags = data[4] >> 2;
             if (flags != 0) { Log.printf("[mc] text type %u from %s ignored\n", flags, c->name.c_str()); return; }
             const char *text = (const char *)data + 5; int tl = strlen(text);
-            McMessage m; m.when = time(nullptr); m.peer = c->id(); m.sender = c->name; m.text = text; m.snr = snr; m.hops = p.hashCount();
-            msgs_.push_back(m); if (msgs_.size() > 300) msgs_.erase(msgs_.begin()); appendMessage(m); unread_++;
-            Log.printf("[mc] message from %s: %s\n", c->name.c_str(), text);
-            uint8_t ack[6]; sha256(ack, 4, data, 5 + tl, c->pub, 32); ack[4] = data[5 + tl + 1]; ack[5] = esp_random();
+            McMessage m; m.when = time(nullptr); m.peer = c->id(); m.sender = c->name; m.text = text; m.snr = snr; m.hops = p.hashCount(); m.ts = ts;
+            bool dup = false; { String id = c->id(); size_t from = msgs_.size() > 40 ? msgs_.size() - 40 : 0; for (size_t q = from; q < msgs_.size(); q++) { auto &x = msgs_[q]; if (!x.outgoing && !x.channel && x.ts == ts && x.peer == id && x.text == m.text) dup = true; } }
+            if (!dup) { msgs_.push_back(m); if (msgs_.size() > 300) msgs_.erase(msgs_.begin()); appendMessage(m); unread_++; changes_++; }
+            Log.printf("[mc] message from %s%s: %s\n", c->name.c_str(), dup ? " (repeat, already shown)" : "", text);
+            uint8_t ack[6]; sha256(ack, 4, data, 5 + tl, c->pub, 32); ack[4] = (5 + tl + 1 < len) ? data[5 + tl + 1] : 0; ack[5] = esp_random();   // never a byte from beyond the decrypted message
             if (p.flood()) sendPathReturn(*c, c->secret, p.path, p.pathLen, T_ACK, ack, 6, true);
             else { Pkt a; a.header = T_ACK << 2; memcpy(a.payload, ack, 6); a.payloadLen = 6; if (c->outPathLen != 0xFF) sendDirect(a, c->outPath, c->outPathLen); else sendFlood(a); }
-            if (onMessage) onMessage(m);
+            if (onMessage && !dup) onMessage(m);
         } else if (p.type() == T_PATH && len > 1) {
             uint8_t pl = data[0]; uint8_t cnt = pl & 63, sz = (pl >> 6) + 1; if ((pl >> 6) == 3 || cnt * sz > 64 || 1 + cnt * sz > len) return;
             c->outPathLen = pl; memcpy(c->outPath, data + 1, cnt * sz);
@@ -264,7 +281,7 @@ void MeshCore::onGroup(Pkt &p, float snr) {
         uint32_t ts; memcpy(&ts, data, 4); String body = (const char *)data + 5; int colon = body.indexOf(": ");
         McMessage m; m.when = time(nullptr); m.peer = ch.name; m.channel = true; m.snr = snr; m.hops = p.hashCount();
         if (colon > 0) { m.sender = body.substring(0, colon); m.text = body.substring(colon + 2); } else { m.sender = "?"; m.text = body; }
-        msgs_.push_back(m); if (msgs_.size() > 300) msgs_.erase(msgs_.begin()); appendMessage(m); unread_++;
+        msgs_.push_back(m); if (msgs_.size() > 300) msgs_.erase(msgs_.begin()); appendMessage(m); unread_++; changes_++;
         Log.printf("[mc] #%s %s: %s\n", ch.name.c_str(), m.sender.c_str(), m.text.c_str());
         if (onMessage) onMessage(m);
         return;
@@ -298,6 +315,7 @@ void MeshCore::tick() {
     for (auto &m : msgs_) if (m.outgoing && !m.channel && !m.acked && m.attempt == 0 && m.sentMs && millis() - m.sentMs > 25000) {
         m.attempt = 1; McContact *c = nullptr; for (auto &k : contacts_) if (k.id() == m.peer) c = &k; if (!c) continue;
         uint8_t data[5 + MAX_TEXT + 2]; uint32_t ts = m.when; memcpy(data, &ts, 4); data[4] = 1; memcpy(data + 5, m.text.c_str(), m.text.length() + 1);
+        m.expectAck2 = m.expectAck;                  // a slow reply to the first attempt still counts
         sha256((uint8_t *)&m.expectAck, 4, data, 5 + m.text.length(), pub_, 32);
         Pkt p; p.header = T_TXT << 2; p.payload[0] = c->pub[0]; p.payload[1] = pub_[0]; p.payloadLen = 2 + encryptThenMac(secretFor(*c), p.payload + 2, data, 5 + m.text.length());
         c->outPathLen = 0xFF; sendFlood(p); Log.printf("[mc] retrying message to %s by flood\n", c->name.c_str());

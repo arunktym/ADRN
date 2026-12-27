@@ -36,10 +36,12 @@ bool Power::beginCharger() {
 BatteryInfo Power::read() {
     if (gaugeOk_) {
         uint16_t v = gauge.getVoltage();
-        if (v != 0xFFFF) {
+        uint16_t soc = gauge.getStateOfCharge();
+        // an I2C read that fails now and then returns nonsense: keep the last good sample instead of showing it
+        if (v >= 2500 && v <= 4600 && soc <= 100) {
             info_.mv = v;
             info_.ma = gauge.getCurrent();
-            info_.soc = gauge.getStateOfCharge();
+            info_.soc = soc;
             info_.remainMah = gauge.getRemainingCapacity();
             info_.fullMah = gauge.getFullChargeCapacity();
             info_.tempC = gauge.getTemperature() / 10.0f - 273.15f;
@@ -55,8 +57,6 @@ BatteryInfo Power::read() {
     return info_;
 }
 
-void Power::setChargeCurrent(uint16_t ma) { if (chargerOk_) ppm.setChargerConstantCurr(ma); }
-void Power::enableCharge(bool en) { if (!chargerOk_) return; if (en) ppm.enableCharge(); else ppm.disableCharge(); }
 
 bool Power::powerOff() {
     if (!chargerOk_ || ppm.isVbusIn()) return false;

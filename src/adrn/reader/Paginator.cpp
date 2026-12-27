@@ -5,30 +5,37 @@
 namespace adrn {
 static const size_t CHUNK = 12288;      // max bytes read for one page layout
 
-bool Paginator::open(const String &cachePath, const lv_font_t *font, int width, int height, int lineSpace, int paraSpace) {
-    close();
+bool Paginator::open(const String &cachePath, const lv_font_t *font, int width, int height, int lineSpace, int paraSpace, int fontId) {
+    close(); err_ = false;
     f_ = SD.open(cachePath); if (!f_) return false;
     size_ = f_.size(); font_ = font; width_ = width; height_ = height; lineSpace_ = lineSpace; paraSpace_ = paraSpace;
     lineH_ = lv_font_get_line_height(font) + lineSpace;
     linesPerPage_ = height / lineH_; if (linesPerPage_ < 1) linesPerPage_ = 1;
     char k[64]; snprintf(k, sizeof k, "%p-%d-%d-%d-%d", (void *)font, width, height, lineSpace, paraSpace); key_ = k;
-    idxPath_ = cachePath.substring(0, cachePath.lastIndexOf('.')) + ".v2-" + String(lv_font_get_line_height(font)) + "-" + String(width) + "-" + String(height) + "-" + String(paraSpace) + ".idx";
+    // font identity and line spacing are part of the name: two faces with the same line height break lines differently
+    idxPath_ = cachePath.substring(0, cachePath.lastIndexOf('.')) + ".v3-" + String(fontId) + "-" + String(lineH_) + "-" + String(width) + "-" + String(height) + "-" + String(paraSpace) + ".idx";
     starts_.clear(); starts_.push_back(0); indexed_ = false;
     File idx = SD.open(idxPath_);
     if (idx) {
-        uint32_t n = idx.size() / 4; starts_.resize(n); idx.read((uint8_t *)starts_.data(), n * 4); idx.close();
-        if (n && starts_[0] == 0) indexed_ = true; else { starts_.clear(); starts_.push_back(0); }
+        // a page is at least one byte: more entries than bytes, a size that is not whole entries, or starts that do
+        // not rise mean a damaged file (power lost while writing, card error)
+        uint32_t n = idx.size() / 4; bool good = n > 0 && idx.size() % 4 == 0 && n <= size_ + 1;
+        if (good) { starts_.resize(n); good = idx.read((uint8_t *)starts_.data(), n * 4) == n * 4 && starts_[0] == 0; }
+        idx.close();
+        for (uint32_t i = 1; good && i < n; i++) if (starts_[i] <= starts_[i - 1] || starts_[i] >= size_) good = false;
+        if (good) indexed_ = true; else { starts_.clear(); starts_.push_back(0); SD.remove(idxPath_); }
     }
     return true;
 }
-void Paginator::close() { if (f_) f_.close(); starts_.clear(); indexed_ = false; }
+void Paginator::close() { if (f_) f_.close(); starts_.clear(); starts_.push_back(0); indexed_ = false; }   // never empty: callers use back()
 bool Paginator::readAt(uint32_t off, char *buf, size_t n, size_t &got) { if (!f_.seek(off)) return false; got = f_.read((uint8_t *)buf, n); return true; }
 
 // lays out one page starting at byte offset start; returns the offset where the next page begins
 uint32_t Paginator::layoutPage(uint32_t start, String *textOut) {
     if (start >= size_) return size_;
-    char *buf = (char *)malloc(CHUNK + 1); if (!buf) return size_;
-    size_t got = 0; readAt(start, buf, CHUNK, got); buf[got] = 0;
+    char *buf = (char *)malloc(CHUNK + 1); if (!buf) { err_ = true; return size_; }
+    size_t got = 0; if (!readAt(start, buf, CHUNK, got) || got == 0) { err_ = true; free(buf); return size_; }   // not the end of the book: a failed read
+    buf[got] = 0;
     // do not cut a UTF-8 sequence at the end of the chunk
     if (got == CHUNK) { size_t cut = got; while (cut > got - 4 && (buf[cut - 1] & 0xC0) == 0x80) cut--; if (cut > 0 && (buf[cut - 1] & 0x80)) cut--; buf[cut] = 0; got = cut; }
     uint32_t pos = 0; int usedH = 0; String text;
@@ -69,7 +76,7 @@ bool Paginator::indexMore(uint32_t budgetMs) {
     while (millis() - t0 < budgetMs) {
         uint32_t last = starts_.back();
         uint32_t next = layoutPage(last, nullptr);
-        if (next >= size_ || next <= last) { indexed_ = true; saveIndex(); Log.printf("[book] indexed %u pages\n", (unsigned)starts_.size()); return true; }
+        if (next >= size_ || next <= last) { if (!err_) { indexed_ = true; saveIndex(); Log.printf("[book] indexed %u pages\n", (unsigned)starts_.size()); } return true; }
         starts_.push_back(next);
     }
     return false;
@@ -77,12 +84,12 @@ bool Paginator::indexMore(uint32_t budgetMs) {
 void Paginator::saveIndex() { File idx = SD.open(idxPath_, FILE_WRITE); if (idx) { idx.write((const uint8_t *)starts_.data(), starts_.size() * 4); idx.close(); } }
 String Paginator::pageText(int page) {
     if (page < 0) page = 0;
-    while ((int)starts_.size() <= page && !indexed_) { uint32_t last = starts_.back(); uint32_t next = layoutPage(last, nullptr); if (next >= size_ || next <= last) { indexed_ = true; saveIndex(); break; } starts_.push_back(next); }
+    while ((int)starts_.size() <= page && !indexed_) { uint32_t last = starts_.back(); uint32_t next = layoutPage(last, nullptr); if (next >= size_ || next <= last) { if (!err_) { indexed_ = true; saveIndex(); } break; } starts_.push_back(next); }
     if (page >= (int)starts_.size()) page = starts_.size() - 1;
     String t; layoutPage(starts_[page], &t); return t;
 }
 int Paginator::pageForOffset(uint32_t off) {
-    while (!indexed_ && starts_.back() < off) { uint32_t last = starts_.back(); uint32_t next = layoutPage(last, nullptr); if (next >= size_ || next <= last) { indexed_ = true; saveIndex(); break; } starts_.push_back(next); }
+    while (!indexed_ && starts_.back() < off) { uint32_t last = starts_.back(); uint32_t next = layoutPage(last, nullptr); if (next >= size_ || next <= last) { if (!err_) { indexed_ = true; saveIndex(); } break; } starts_.push_back(next); }
     int lo = 0; for (size_t i = 0; i < starts_.size(); i++) if (starts_[i] <= off) lo = i; return lo;
 }
 }

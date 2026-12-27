@@ -55,7 +55,10 @@ static void buildChat(lv_obj_t *parent) {
     meshMarkRead();
     lv_obj_t *col = uiColumn(parent); lv_obj_set_style_pad_row(col, 6, 0); lv_obj_set_height(col, shell.frameHeight() - 56 - 70);
     int n = 0; char b[300], tm[8];
-    for (auto &m : meshMessages(thread)) {
+    // the newest 50: a long channel history made the list taller than the UI library's coordinates reach, and it no
+    // longer opened at the newest message
+    auto all = meshMessages(thread); size_t first = all.size() > 50 ? all.size() - 50 : 0;
+    for (size_t mi = first; mi < all.size(); mi++) { auto &m = all[mi];
         hhmm(m.when, tm, sizeof tm);
         lv_obj_t *box = lv_obj_create(col); lv_obj_set_width(box, lv_pct(92)); lv_obj_set_height(box, LV_SIZE_CONTENT); lv_obj_set_style_pad_all(box, 8, 0); lv_obj_set_style_radius(box, 8, 0);
         if (m.outgoing) { lv_obj_set_style_bg_color(box, lv_color_black(), 0); lv_obj_set_style_text_color(box, lv_color_white(), 0); lv_obj_set_style_align(box, LV_ALIGN_TOP_RIGHT, 0); }
@@ -67,6 +70,10 @@ static void buildChat(lv_obj_t *parent) {
     }
     if (!n) uiText(col, thread.startsWith("#") ? "No messages on this channel yet. Messages from nearby nodes appear here." : "No messages with this node yet.");
     else lv_obj_scroll_to_y(col, LV_COORD_MAX, LV_ANIM_OFF);
+    // an open chat redraws when a message or a delivery receipt arrives (it used to stay as it was until reopened)
+    static uint32_t shownAt; shownAt = meshcore.changes();
+    lv_timer_t *watch = lv_timer_create([](lv_timer_t *) { if (meshcore.changes() != shownAt && page == MP_CHAT && !Shell::popupOpen()) goPage(MP_CHAT); }, 1500, nullptr);
+    lv_obj_add_event_cb(col, [](lv_event_t *e) { lv_timer_del((lv_timer_t *)lv_event_get_user_data(e)); }, LV_EVENT_DELETE, watch);
     lv_obj_t *bar = lv_obj_create(parent); lv_obj_remove_style_all(bar); lv_obj_set_size(bar, lv_pct(100), 62); lv_obj_align(bar, LV_ALIGN_BOTTOM_MID, 0, 0);
     lv_obj_t *w = lv_btn_create(bar); lv_obj_set_size(w, lv_pct(100), 56); lv_obj_center(w);
     lv_obj_add_event_cb(w, [](lv_event_t *) { compose(); }, LV_EVENT_CLICKED, nullptr);
@@ -128,7 +135,7 @@ static void buildScan(lv_obj_t *parent) {
     lv_obj_set_flex_flow(scanList, LV_FLEX_FLOW_COLUMN); lv_obj_set_style_pad_row(scanList, 6, 0);
     lv_obj_add_event_cb(scanList, [](lv_event_t *) { scanStop(); }, LV_EVENT_DELETE, nullptr);   // leaving by any route stops the timer
     scanStart = time(nullptr) - 1; scanSeen = 0;
-    bool ok = meshcore.sendAdvert(false); if (ok) { delay(300); meshcore.sendAdvert(true); }
+    bool ok = meshcore.sendAdvert(true);   // flood only: a zero-hop copy first is the same packet, and repeaters that heard it would not pass the flood on
     if (!ok) shell.toast("Radio not ready");
     scanFill();
     if (scanTimer) lv_timer_del(scanTimer);
@@ -142,11 +149,13 @@ static void buildScan(lv_obj_t *parent) {
 static void buildSettings(lv_obj_t *parent) {
     Shell::makeHeader(parent, "Mesh settings", [](lv_event_t *) { goPage(MP_MENU); });
     lv_obj_t *col = uiColumn(parent); lv_obj_set_style_pad_row(col, 8, 0); char b[200];
-    snprintf(b, sizeof b, LV_SYMBOL_GPS "  Preset: %s", LORA_PRESETS[loraPresetIndex()].name);
-    uiButton(col, b, [](lv_event_t *) { shell.toast("Change the preset in Network > LoRa"); });
+    uiText(col, "Region preset");
+    lv_obj_t *dd = lv_dropdown_create(col); { String opts; for (uint8_t i = 0; i < LORA_PRESET_COUNT; i++) { if (i) opts += "\n"; opts += LORA_PRESETS[i].name; } lv_dropdown_set_options(dd, opts.c_str()); }
+    lv_dropdown_set_selected(dd, loraPresetIndex()); lv_obj_set_width(dd, lv_pct(100));
+    lv_obj_add_event_cb(dd, [](lv_event_t *e) { applyLoraPreset(lv_dropdown_get_selected(lv_event_get_target(e))); goPage(MP_SETTINGS); }, LV_EVENT_VALUE_CHANGED, nullptr);
     {
         const McSettings &s = meshcore.settings();
-        uiToggle(col, "Mesh enabled", s.enabled, [](lv_event_t *e) { McSettings s = meshcore.settings(); s.enabled = lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED); meshcore.saveSettings(s); });
+        uiToggle(col, "Mesh enabled", s.enabled, [](lv_event_t *e) { McSettings s = meshcore.settings(); s.enabled = lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED); meshcore.saveSettings(s); board.setLoRa(s.enabled); shell.toast(s.enabled ? (board.status().lora ? "LoRa radio on" : "LoRa radio not found") : "LoRa radio off"); });
         snprintf(b, sizeof b, LV_SYMBOL_EDIT "  Name: %s", s.name.c_str());
         uiButton(col, b, [](lv_event_t *) { promptText(shell.content(), "Node name (shown in adverts, up to 30 characters)", meshcore.settings().name.c_str(), false, [](const String &t) { if (t.length()) { McSettings s = meshcore.settings(); s.name = t.substring(0, 30); meshcore.saveSettings(s); } goPage(MP_SETTINGS); }); });
         uiToggle(col, "GPS position in adverts", s.shareLocation, [](lv_event_t *e) { McSettings s = meshcore.settings(); s.shareLocation = lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED); meshcore.saveSettings(s); });

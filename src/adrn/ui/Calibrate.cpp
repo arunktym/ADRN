@@ -21,7 +21,6 @@ void Calibrate::save(const Insets &i) {
     p.putBool("cal_ok", true); p.putInt("cal_t", i.top); p.putInt("cal_b", i.bottom); p.putInt("cal_l", i.left); p.putInt("cal_r", i.right);
     p.end();
 }
-void Calibrate::clear() { Preferences p; if (p.begin(NS, false)) { p.putBool("cal_ok", false); p.end(); } }
 
 void Calibrate::drawCross(int x, int y, int size, bool filled) {
     lv_obj_t *h = lv_obj_create(scr_); lv_obj_remove_style_all(h);

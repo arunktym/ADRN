@@ -19,7 +19,7 @@ public:
         void feed(const char *data, size_t n, Print &out);
         void finish(Print &out);
     private:
-        String tag_, ent_; int state_ = 0; bool skip_ = false, pendingSpace_ = false, atLineStart_ = true; int newlines_ = 0; String skipTag_;
+        String tag_, ent_; int state_ = 0; bool skip_ = false, pendingSpace_ = false, atLineStart_ = true; int newlines_ = 0; String skipTag_; char lastCh_ = 0;
         void emit(Print &out, uint32_t cp);
         void para(Print &out, int n);
     };

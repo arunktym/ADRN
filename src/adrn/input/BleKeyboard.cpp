@@ -104,13 +104,20 @@ void BleKeyboardHost::scan(uint32_t seconds, std::function<void(const std::vecto
     NimBLEScan *s = NimBLEDevice::getScan();
     s->setAdvertisedDeviceCallbacks(&scanCb, false);
     s->setActiveScan(true); s->setInterval(45); s->setWindow(30);
-    s->start(seconds, [](NimBLEScanResults) { scanFinished = true; }, false);
+    if (!s->start(seconds, [](NimBLEScanResults) { scanFinished = true; }, false)) scanFinished = true;   // refused (a reconnect is in progress): report an empty result, or the page waits for ever
 }
+
+// Reconnecting blocks for up to 16 s when the keyboard is switched off or out of range, so it runs in its own task.
+static volatile bool reconnecting = false;
+void BleKeyboardHost::reconnectTask(void *arg) { String *a = (String *)arg; bleKb.connectTo(*a); delete a; reconnecting = false; vTaskDelete(nullptr); }
 
 bool BleKeyboardHost::connectTo(const String &addr) {
     ensureStack();
     if (!client) { client = NimBLEDevice::createClient(); client->setClientCallbacks(&clientCb, false); client->setConnectTimeout(8); }
-    if (client->isConnected()) return true;
+    if (client->isConnected()) {
+        if (String(client->getPeerAddress().toString().c_str()).equalsIgnoreCase(addr)) return true;
+        client->disconnect(); delay(300);            // another keyboard is connected: pairing a new one must not report success and keep the old
+    }
     NimBLEAddress a(std::string(addr.c_str()));
     bool ok = client->connect(a, true);
     if (!ok) { a = NimBLEAddress(std::string(addr.c_str()), BLE_ADDR_RANDOM); ok = client->connect(a, true); }
@@ -134,6 +141,7 @@ bool BleKeyboardHost::connectTo(const String &addr) {
 }
 
 bool BleKeyboardHost::pair(const String &addr) {
+    for (int i = 0; i < 180 && reconnecting; i++) delay(100);   // let a background reconnect finish first
     if (!connectTo(addr)) return false;
     String name = "Keyboard"; for (auto &f : found) if (f.addr == addr && !f.name.isEmpty()) name = f.name;
     Preferences p; p.begin(NS, false); p.putString("ble_kb", addr); p.putString("ble_kbname", name); p.end();
@@ -152,13 +160,17 @@ void BleKeyboardHost::tick() {
     uint32_t ev;
     while (keyQ && xQueueReceive(keyQ, &ev, 0) == pdTRUE) {
         if (ev & 0x80000000) AdrnKeyboard::externalKey(ev & 0x7fffffff); else AdrnKeyboard::externalChar(ev);
+        lv_disp_trig_activity(nullptr);              // typing is use: no idle sleep in the middle of a sentence
         if (keyCb_) keyCb_();
     }
     // background reconnect to the saved keyboard (it advertises when a key is pressed)
     if (!connected_ && !scanDone && millis() - lastReconnect_ > 10000) {
         lastReconnect_ = millis();
         String a = savedAddr();
-        if (!a.isEmpty() && !NimBLEDevice::getScan()->isScanning()) connectTo(a);
+        if (!a.isEmpty() && !reconnecting && !NimBLEDevice::getScan()->isScanning()) {
+            reconnecting = true;
+            if (xTaskCreatePinnedToCore(reconnectTask, "blekb", 8192, new String(a), 1, nullptr, 1) != pdPASS) reconnecting = false;
+        }
     }
 }
 }

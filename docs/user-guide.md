@@ -1,6 +1,6 @@
 # ADRN user guide
 
-ADRN runs on the LilyGO T5 E-Paper S3 Pro. Everything is driven by the touch
+ADRN is free and open-source firmware by Pentapod (pentapod.io). It runs on the LilyGO T5 E-Paper S3 Pro. Everything is driven by the touch
 screen; the two keys are shortcuts. This guide walks through each screen.
 
 ## First start
@@ -45,7 +45,7 @@ Swipe up, tap the X or tap outside the panel to close it.
 | Key | Short press | Long press (2.5 s) |
 |---|---|---|
 | BOOT | home: back to the launcher, closing any popup or keyboard | deep sleep |
-| Side key | back one page | clean the screen |
+| Side key | next page while reading; elsewhere back one page (on the home screen: clean the screen) | clean the screen |
 | PWR | starts the board after Power off | hardware reset of the battery path after about 8 s |
 | RST | reset | |
 
@@ -88,17 +88,10 @@ ADRN is a MeshCore companion node on the SX1262 radio. See
 
 Messages that arrive while you are elsewhere show as a toast.
 
-## Monitor
-
-Add checks for web pages (HTTP or HTTPS, optionally expecting a text), TCP
-ports (host:port) and ping hosts, each with its own interval. The page shows
-the recent results as a strip, newest on the right, and a toast appears when
-a check goes down or comes back. Adding checks is easier in the browser.
-
 ## Dashboard
 
-Clock, battery, weather for a location you set (latitude, longitude) and the
-monitor summary. "Start low-power dashboard" sleeps between redraws, waking
+Clock, battery, weather for a location you set (latitude, longitude) and
+counters for books, notes and mesh packets. "Start low-power dashboard" sleeps between redraws, waking
 every N minutes to refresh the clock and weather over Wi-Fi; that gives days
 of battery. Any touch or key returns to normal use.
 
@@ -115,9 +108,15 @@ Bluetooth types into any text field.
 - **Wi-Fi**: current connection, scan and join, known networks, automatic
   connection on or off, a hotspot for setup.
 - **Bluetooth**: pair or forget a Bluetooth keyboard.
-- **LoRa**: radio preset. The presets are MeshCore regional settings for
-  Australia, New Zealand and the USA; this board is the 915 MHz variant, so
-  only 915 MHz presets are offered.
+- **LoRa**: the radio switch and the radio preset. The radio is off until
+  it is switched on here or with "Mesh enabled" in the Mesh settings (the
+  same switch); off, the radio chip is in its sleep mode. The presets are
+  MeshCore regional settings for Australia, New Zealand and the USA; this
+  board is the 915 MHz variant, so only 915 MHz presets are offered.
+- **GPS**: on or off, off until switched on. Off, nothing reads the module
+  and no position is shown or sent. The module shares its supply with the
+  radio and has no sleep command, so it only stops drawing power when the
+  board sleeps or is powered off.
 - **Web server**: on or off, device name (also reachable as `name.local`),
   port, read-only mode, upload size cap, idle switch-off, drop box folder,
   which interface to serve on, the access log and the password.
@@ -159,8 +158,12 @@ the card.
 **Battery and sleep** shows charge, voltage, current, temperature and an
 estimate of the remaining time. Sleep when idle sends the board to deep sleep
 after a chosen number of minutes of no touch; Wake on touch chooses whether a
-tap wakes it or only BOOT. Power off cuts the battery path entirely; the PWR
-key starts the board again. Power off is refused while USB is connected.
+tap wakes it or only BOOT; the setting applies to every way of going to sleep
+except the reader's and the low-power dashboard's own. Going to sleep replaces
+the page with a plain "Sleeping" page, so the panel never keeps a page that
+looks live. Power off cuts the battery path entirely; the PWR key starts the
+board again. On USB power the board cannot lose power, so Power off shows
+"Switched off" and sleeps with touch wake disabled; BOOT starts it.
 
 **Firmware update** reads a `release.json` from the update URL, compares the
 version with the running one and offers to download and install the new

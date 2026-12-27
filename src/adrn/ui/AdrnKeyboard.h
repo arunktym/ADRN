@@ -16,6 +16,5 @@ public:
     // Insert text coming from a physical (Bluetooth) keyboard; applies the same smart rules.
     static void externalChar(uint32_t ch);
     static void externalKey(uint32_t lvKey);
-    static void learnFromText(const char *text);
 };
 }

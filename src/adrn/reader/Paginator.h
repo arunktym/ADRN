@@ -9,7 +9,7 @@
 namespace adrn {
 class Paginator {
 public:
-    bool open(const String &cachePath, const lv_font_t *font, int width, int height, int lineSpace, int paraSpace);
+    bool open(const String &cachePath, const lv_font_t *font, int width, int height, int lineSpace, int paraSpace, int fontId = 0);
     void close();
     uint32_t size() const { return size_; }
     int pageCount() const { return indexed_ ? (int)starts_.size() : -1; }   // -1 while unknown
@@ -30,6 +30,7 @@ private:
     int width_ = 0, height_ = 0, lineSpace_ = 0, paraSpace_ = 0, linesPerPage_ = 0, lineH_ = 0;
     std::vector<uint32_t> starts_;
     bool indexed_ = false;
+    bool err_ = false;            // a read failed: the index is not complete and must not be saved as if it were
     String key_, idxPath_;
     void saveIndex();
 };

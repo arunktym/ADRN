@@ -5,7 +5,6 @@
 #include <time.h>
 
 namespace adrn {
-uint8_t meshProto() { return 0; }
 const char *meshProtoName() { return "MeshCore"; }
 void meshBegin(std::function<void(const MsgView &)> cb) {
     meshcore.begin(); meshcore.onMessage = [cb](const McMessage &m) { MsgView v; v.when = m.when; v.thread = m.channel ? "#" + m.peer : m.peer; v.sender = m.sender; v.text = m.text; v.hops = m.hops; v.channel = m.channel; if (cb) cb(v); };
@@ -13,6 +12,7 @@ void meshBegin(std::function<void(const MsgView &)> cb) {
 void meshTick() { meshcore.tick(); }
 String meshStatusLine() {
     char b[160];
+    if (!meshcore.settings().enabled) return "Mesh is off. The LoRa radio is powered down; turn Mesh on in Settings.";
     if (!board.status().lora) return "No LoRa radio found";
     { unsigned rep = 0; for (auto &c : meshcore.contacts()) if (c.type == 2) rep++;
         snprintf(b, sizeof b, "MeshCore %s  %.3f MHz  SF%u\n%u contacts (%u repeaters)  %u channels  rx %u  relayed %u", meshcore.settings().enabled ? "on" : "off", radio.params().freqMHz, radio.params().sf, (unsigned)meshcore.contacts().size(), rep, (unsigned)meshcore.channels().size(), (unsigned)meshcore.rxTotal(), (unsigned)meshcore.relays()); }
@@ -44,6 +44,7 @@ bool meshSend(const String &text, const String &thread) {
 bool meshAnnounce(bool flood) { return meshcore.sendAdvert(flood); }
 unsigned meshUnread() { return meshcore.unread(); }
 void meshMarkRead() { meshcore.markRead(); }
+void meshFlush() { meshcore.flush(); }
 void meshClearMessages() { meshcore.clearMessages(); }
 void meshClearNodes() { meshcore.clearContacts(); }
 }

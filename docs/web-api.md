@@ -14,7 +14,6 @@ Everything is plain HTTP. Use it on a network you trust, or through a VPN.
 | Status | battery, Wi-Fi, card, uptime, version |
 | Files | browse, upload (one file at a time), download, rename, delete, new folder |
 | Share links | create and revoke public links |
-| Monitor | checks with add, run and delete |
 | Text share | a text box shared with the device |
 | Screen | live capture of the e-paper as PNG |
 | Logs | the device log and the web access log |
@@ -39,10 +38,6 @@ the drop box folder and nothing else is reachable without the password.
 | GET | `/api/text` | | the shared text |
 | POST | `/api/text` | body | stores the shared text |
 | GET | `/api/screen.png` | | PNG of the current screen |
-| GET | `/api/monitor` | | JSON list of checks with state and history |
-| POST | `/api/monitor/add` | `name`, `type` (http, tcp, ping), `target`, `interval` (s), `expect`, `insecure` | `ok` |
-| POST | `/api/monitor/del` | `i` (index) | `ok` |
-| POST | `/api/monitor/run` | `i` (index, omit for all) | `ok` |
 | GET | `/api/mesh` | `thread` (`#channel` or node id) | JSON messages, or the thread list without `thread` |
 | POST | `/api/mesh/send` | `thread`, body text | `ok` |
 | POST | `/api/share` | `path`, `hours` | JSON with the link token |
@@ -50,7 +45,7 @@ the drop box folder and nothing else is reachable without the password.
 | POST | `/api/unshare` | `token` | `ok` |
 | GET | `/s/<token>` | | the shared file or a folder listing, no password |
 | GET | `/api/settings` | | text, every setting as `type<TAB>key<TAB>value` lines |
-| POST | `/api/settings` | body in the same format | applies them; the device restarts |
+| POST | `/api/settings` | body in the same format | applies the keys a backup contains (others are skipped); the device restarts |
 | POST | `/api/ota` | multipart firmware image | installs and restarts |
 | POST | `/api/password` | `new` | changes the web password |
 
@@ -67,7 +62,6 @@ curl --digest -u adrn:PASSWORD --form-string path=/books -F "file=@book.epub" ht
 curl --digest -u adrn:PASSWORD -o screen.png http://adrn.local/api/screen.png
 
 # add a ping check every 5 minutes
-curl --digest -u adrn:PASSWORD --data "name=Router&type=ping&target=10.0.0.1&interval=300" http://adrn.local/api/monitor/add
 
 # back up every setting
 curl --digest -u adrn:PASSWORD -o adrn-settings.txt http://adrn.local/api/settings
@@ -80,3 +74,16 @@ Each line is `type`, `key`, `value` separated by tabs; `type` is `S` string,
 `/adrn/settings-backup.txt` by Settings > Back up settings to the card and is
 accepted by Restore. The Wi-Fi password and the mesh identity are included,
 so treat a backup as a secret.
+
+## Protection
+
+- Every `/api` call needs the digest login. The password is shown on the
+  device and is never written to the log.
+- A POST carrying an `Origin` header that is not the device's own address is
+  refused with 403, so another website cannot act through a browser that is
+  logged in. Scripts and curl send no `Origin` and work as before.
+- File names from uploads lose path parts and the characters that mean
+  something in HTML, script or headers. Shared `.html` and `.svg` files are
+  served as plain text.
+- The connection is plain http. Anyone on the same network can read what is
+  transferred, so use it on networks you trust, or the device's own hotspot.

@@ -13,10 +13,11 @@ namespace adrn {
 static const uint8_t **s_crts = nullptr; static int s_num = 0;
 static void bundleInit() {
     if (s_crts) return;
-    s_num = CA_BUNDLE[0] << 8 | CA_BUNDLE[1];
-    s_crts = (const uint8_t **)malloc(sizeof(void *) * s_num);
+    int num = CA_BUNDLE[0] << 8 | CA_BUNDLE[1];
+    const uint8_t **crts = (const uint8_t **)malloc(sizeof(void *) * num); if (!crts) return;
     const uint8_t *p = CA_BUNDLE + 2;
-    for (int i = 0; i < s_num; i++) { s_crts[i] = p; size_t nl = p[0] << 8 | p[1], kl = p[2] << 8 | p[3]; p += 4 + nl + kl; }
+    for (int i = 0; i < num; i++) { crts[i] = p; size_t nl = p[0] << 8 | p[1], kl = p[2] << 8 | p[3]; p += 4 + nl + kl; }
+    s_num = num; s_crts = crts;                      // published only when complete: two tasks make HTTPS calls
 }
 // Find a bundle entry whose subject equals name (exact length match).
 static const uint8_t *bundleFind(const uint8_t *name, size_t len, size_t &keyLen) {
@@ -64,6 +65,10 @@ static esp_err_t attachBundle(void *conf) {
     return ESP_OK;
 }
 
+// "TLS not verified" checks: the TLS layer refuses to connect with no verification method at all, so give it one
+// that accepts any certificate.
+static esp_err_t attachInsecure(void *conf) { mbedtls_ssl_conf_authmode((mbedtls_ssl_config *)conf, MBEDTLS_SSL_VERIFY_NONE); return ESP_OK; }
+
 struct Ctx { String *body; size_t max; };
 static esp_err_t onEvent(esp_http_client_event_t *e) {
     if (e->event_id == HTTP_EVENT_ON_DATA) { Ctx *x = (Ctx *)e->user_data; if (x->body && x->body->length() < x->max) { size_t n = e->data_len; if (x->body->length() + n > x->max) n = x->max - x->body->length(); x->body->concat((const char *)e->data, n); } }
@@ -74,7 +79,7 @@ HttpsResult httpsGet(const String &url, size_t maxBody, int timeoutMs, bool inse
     esp_http_client_config_t cfg = {};
     cfg.url = url.c_str(); cfg.timeout_ms = timeoutMs; cfg.user_agent = userAgent; cfg.event_handler = onEvent; cfg.user_data = &ctx;
     cfg.buffer_size = 2048; cfg.buffer_size_tx = 1024; cfg.max_redirection_count = 3;
-    if (url.startsWith("https://")) { if (insecure) cfg.skip_cert_common_name_check = true; else cfg.crt_bundle_attach = attachBundle; }
+    if (url.startsWith("https://")) { if (insecure) { cfg.skip_cert_common_name_check = true; cfg.crt_bundle_attach = attachInsecure; } else cfg.crt_bundle_attach = attachBundle; }
     esp_http_client_handle_t h = esp_http_client_init(&cfg);
     if (!h) { r.error = "bad URL"; return r; }
     uint32_t t0 = millis(); esp_err_t err = esp_http_client_perform(h); r.ms = millis() - t0;

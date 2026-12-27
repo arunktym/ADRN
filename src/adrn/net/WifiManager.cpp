@@ -37,7 +37,7 @@ void WifiManager::load() {
         known_.push_back({ line.substring(0, tab), line.substring(tab + 1) });
     }
     // migrate the single credential of earlier builds
-    String oldSsid = p.getString("wifi_ssid", "");
+    String oldSsid = p.isKey("wifi_ssid") ? p.getString("wifi_ssid", "") : String();
     if (oldSsid.length() && !findKnown(oldSsid) && p.getString("wifi_pass", "").length()) known_.push_back({ oldSsid, p.getString("wifi_pass", "") });
     // compiled seed (git-ignored secrets.ini) is added once, so a fresh device knows the home network
     if (strlen(ADRN_SEED_WIFI_SSID) && !findKnown(ADRN_SEED_WIFI_SSID)) known_.push_back({ ADRN_SEED_WIFI_SSID, ADRN_SEED_WIFI_PASS });
@@ -53,7 +53,7 @@ void WifiManager::save() {
     Preferences p; if (!p.begin(NS, false)) return;
     String blob; for (auto &k : known_) blob += k.ssid + "\t" + k.pass + "\n";
     p.putString("wifi_known", blob); p.putBool("wifi_auto", autoConnect_);
-    p.remove("wifi_ssid"); p.remove("wifi_pass");
+    if (p.isKey("wifi_ssid")) p.remove("wifi_ssid"); if (p.isKey("wifi_pass")) p.remove("wifi_pass");
     p.end();
 }
 const KnownNet *WifiManager::findKnown(const String &ssid) const { for (auto &k : known_) if (k.ssid == ssid) return &k; return nullptr; }
@@ -122,6 +122,7 @@ void WifiManager::resyncTime() { timeSynced_ = false; if (connected()) onConnect
 
 void WifiManager::tick() {
     if (autoScan_ && scanDone()) { autoScan_ = false; autoPick(); }
+    else if (autoScan_ && WiFi.scanComplete() == WIFI_SCAN_FAILED) autoScan_ = false;   // the scan failed or its result was taken by the Wi-Fi page: let the next retry start one
     if (connecting_ && connected()) { connecting_ = false; onConnected(); Log.printf("[wifi] connected %s ip %s\n", current_.c_str(), ip().c_str()); }
     if (connecting_ && millis() - connectStart_ > 25000) { connecting_ = false; if (lastError_.isEmpty()) lastError_ = "timeout"; Log.printf("[wifi] connect failed: %s\n", lastError_.c_str()); }
     if (!connecting_ && !autoScan_ && !connected() && autoConnect_ && !known_.empty() && !apActive_ && millis() - lastRetry_ > 60000) { lastRetry_ = millis(); autoScan_ = true; startScan(); }

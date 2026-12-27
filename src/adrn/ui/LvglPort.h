@@ -10,7 +10,7 @@ class LvglPort {
 public:
     void begin();
     void setRefresh(Refresh r) { next_ = r; explicit_ = true; }     // mode for the next flush only, overrides the size rule
-    void requestFullClean() { cleanPending_ = true; }
+    void requestFullClean() { cleanPending_ = true; lv_obj_invalidate(lv_scr_act()); }   // invalidate: the flag is only looked at when something is drawn
     void setTouchEnabled(bool en) { touchEnabled_ = en; }
     void setPaused(bool p) { paused_ = p; }      // picture mode: LVGL flushes are dropped until resumed
     bool paused() const { return paused_; }
@@ -37,6 +37,7 @@ private:
 public:
     void setCoalesce(uint32_t ms) { coalesceMs_ = ms; }   // merge rapid small updates (typing) into one refresh
     void tick();                                           // call from loop
+    void flushNow(bool clean);                             // render and refresh the panel before returning; clean wipes ghosts first
 private:
     int minX_, minY_, maxX_, maxY_;
     void resetBox();

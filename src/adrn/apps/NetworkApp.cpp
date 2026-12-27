@@ -8,6 +8,7 @@
 #include "../input/BleKeyboard.h"
 #include "../hal/Board.h"
 #include <Preferences.h>
+#include "../mesh/MeshCore.h"
 
 #ifndef ADRN_SEED_WIFI_PASS
 #define ADRN_SEED_WIFI_PASS ""
@@ -19,7 +20,10 @@ namespace adrn {
 static std::function<void(const String &)> promptCb;
 static lv_obj_t *promptTa = nullptr;
 static Refresh promptPrevPolicy = Refresh::Normal;
-static void promptFinish(const String &v) {
+static bool promptCancel = false;
+bool promptCancelled() { return promptCancel; }
+static void promptFinish(const String &v, bool cancelled = false) {
+    promptCancel = cancelled;
     AdrnKeyboard::destroy();
     display.setPolicy(promptPrevPolicy);
     lvport.setCoalesce(0);
@@ -27,23 +31,26 @@ static void promptFinish(const String &v) {
     if (cb) cb(v);
 }
 void promptText(lv_obj_t *parent, const char *title, const char *initial, bool password, std::function<void(const String &)> cb) {
+    AdrnKeyboard::destroy();
     lv_obj_clean(parent);
     promptCb = cb;
     lv_obj_t *hdr = lv_obj_create(parent); lv_obj_remove_style_all(hdr); lv_obj_set_size(hdr, lv_pct(100), 56);
     lv_obj_t *bb = lv_btn_create(hdr); lv_obj_set_size(bb, 110, 48);
-    lv_obj_add_event_cb(bb, [](lv_event_t *) { promptFinish(String()); }, LV_EVENT_CLICKED, nullptr);
+    lv_obj_add_event_cb(bb, [](lv_event_t *) { promptFinish(String(), true); }, LV_EVENT_CLICKED, nullptr);
     lv_obj_t *bl = lv_label_create(bb); lv_label_set_text(bl, LV_SYMBOL_LEFT " Back"); lv_obj_center(bl);
     lv_obj_t *l = lv_label_create(parent); lv_label_set_text(l, title); lv_obj_align(l, LV_ALIGN_TOP_LEFT, 0, 66);
     promptTa = lv_textarea_create(parent);
     lv_obj_set_size(promptTa, lv_pct(100), 64); lv_obj_align(promptTa, LV_ALIGN_TOP_LEFT, 0, 100);
     lv_textarea_set_one_line(promptTa, true); lv_textarea_set_text(promptTa, initial);
+    // left by BOOT or the side key (the page is cleaned without Back or OK): undo what the prompt changed
+    lv_obj_add_event_cb(promptTa, [](lv_event_t *e) { if (lv_event_get_target(e) != promptTa) return; promptTa = nullptr; promptCb = nullptr; display.setPolicy(promptPrevPolicy); lvport.setCoalesce(0); }, LV_EVENT_DELETE, nullptr);
     lv_textarea_set_password_mode(promptTa, password);
     if (password) {
         lv_obj_t *cb = lv_checkbox_create(parent); lv_checkbox_set_text(cb, "Show password"); lv_obj_align(cb, LV_ALIGN_TOP_RIGHT, 0, 176);
         lv_obj_add_event_cb(cb, [](lv_event_t *e) { if (promptTa) lv_textarea_set_password_mode(promptTa, !lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED)); }, LV_EVENT_VALUE_CHANGED, nullptr);
     }
     lv_obj_set_style_text_font(promptTa, &lv_font_montserrat_28, 0);
-    AdrnKeyboard::create(parent, promptTa, shell.frameWidth(), 12, [](bool ok) { if (ok && promptTa) promptFinish(String(lv_textarea_get_text(promptTa))); else promptFinish(String()); });
+    AdrnKeyboard::create(parent, promptTa, shell.frameWidth(), 12, [](bool ok) { if (ok && promptTa) promptFinish(String(lv_textarea_get_text(promptTa))); else promptFinish(String(), true); });
     lvport.setRefresh(Refresh::Clean);              // draw the keyboard once, sharp
     promptPrevPolicy = display.policy();
     display.setPolicy(Refresh::Fast);               // then typed characters use the quick black-and-white waveform
@@ -56,6 +63,14 @@ static lv_obj_t *netList = nullptr;
 enum NetPage { PAGE_MENU, PAGE_WIFI, PAGE_BT, PAGE_LORA, PAGE_WEB };
 static NetPage page = PAGE_MENU;
 static lv_obj_t *buildNetwork(lv_obj_t *parent);
+void applyLoraPreset(uint8_t i) {
+    if (i >= LORA_PRESET_COUNT || i == loraPresetIndex()) return;
+    loraPresetSave(i);
+    meshcore.presetChanged();                    // presets differ in path hash size
+    if (!board.loraOn()) { shell.toast("Preset saved"); return; }
+    bool ok = radio.begin(LORA_PRESETS[i].p); if (ok) radio.startReceive();
+    board.radioChanged(); shell.toast(ok ? "Radio reconfigured" : "Radio did not accept the preset");
+}
 static void rebuild() { lv_obj_clean(shell.content()); buildNetwork(shell.content()); lvport.setRefresh(Refresh::Normal); }
 static void goPage(NetPage p) { page = p; lv_obj_clean(shell.content()); buildNetwork(shell.content()); lvport.setRefresh(Refresh::Clean); }
 static void menuBack(lv_event_t *) { goPage(PAGE_MENU); }
@@ -226,18 +241,18 @@ static void buildLoraPage(lv_obj_t *parent) {
     lv_obj_t *col = uiColumn(parent);
     char b[160];
     const LoRaParams &p = radio.params();
-    snprintf(b, sizeof b, LV_SYMBOL_SHUFFLE "  SX1262 %s\n%.3f MHz   SF%u   BW %.0f kHz   CR 4/%u\n%d dBm   received %u   sent %u", board.status().lora ? "ready" : "not found", p.freqMHz, p.sf, p.bwKHz, p.cr, p.powerDbm, radio.rxCount(), radio.txCount());
+    snprintf(b, sizeof b, LV_SYMBOL_SHUFFLE "  SX1262 %s\n%.3f MHz   SF%u   BW %.0f kHz   CR 4/%u\n%d dBm   received %u   sent %u", board.status().lora ? "ready" : board.loraOn() ? "not found" : "off", p.freqMHz, p.sf, p.bwKHz, p.cr, p.powerDbm, radio.rxCount(), radio.txCount());
     text(col, b);
+    toggleRow(col, "LoRa radio (mesh)", board.loraOn(), [](lv_event_t *e) {
+        McSettings s = meshcore.settings(); s.enabled = lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED); meshcore.saveSettings(s);
+        board.setLoRa(s.enabled); rebuild();
+    });
     lv_obj_t *l = lv_label_create(col); lv_label_set_text(l, "Region preset");
     lv_obj_t *dd = lv_dropdown_create(col); { String opts; for (uint8_t i = 0; i < LORA_PRESET_COUNT; i++) { if (i) opts += "\n"; opts += LORA_PRESETS[i].name; } lv_dropdown_set_options(dd, opts.c_str()); }
     lv_dropdown_set_selected(dd, loraPresetIndex());
     lv_obj_set_width(dd, lv_pct(100));
-    lv_obj_add_event_cb(dd, [](lv_event_t *e) {
-        uint16_t i = lv_dropdown_get_selected(lv_event_get_target(e));
-        if (i >= LORA_PRESET_COUNT) return;
-        radio.begin(LORA_PRESETS[i].p); radio.startReceive(); loraPresetSave(i); shell.toast("Radio reconfigured"); rebuild();
-    }, LV_EVENT_VALUE_CHANGED, nullptr);
-    text(col, "Pick the MeshCore preset used by your local mesh (Sydney uses Australia 915.8). Check local regulations before changing the band.");
+    lv_obj_add_event_cb(dd, [](lv_event_t *e) { applyLoraPreset(lv_dropdown_get_selected(lv_event_get_target(e))); rebuild(); }, LV_EVENT_VALUE_CHANGED, nullptr);
+    text(col, "Pick the MeshCore preset used by your local mesh. The radio hears one preset at a time. Check local regulations before changing the band.");
 }
 
 static void buildWebPage(lv_obj_t *parent) {
@@ -266,10 +281,15 @@ static lv_obj_t *buildNetwork(lv_obj_t *parent) {
     button(col, b, [](lv_event_t *) { goPage(PAGE_WIFI); });
     snprintf(b, sizeof b, LV_SYMBOL_BLUETOOTH "  Bluetooth:  %s", bleKb.connected() ? "keyboard connected" : bleKb.savedAddr().isEmpty() ? "no keyboard" : "keyboard paired");
     button(col, b, [](lv_event_t *) { goPage(PAGE_BT); });
-    snprintf(b, sizeof b, LV_SYMBOL_SHUFFLE "  LoRa:  %.3f MHz", radio.params().freqMHz);
+    if (board.loraOn()) snprintf(b, sizeof b, LV_SYMBOL_SHUFFLE "  LoRa:  %.3f MHz", radio.params().freqMHz); else snprintf(b, sizeof b, LV_SYMBOL_SHUFFLE "  LoRa:  off");
     button(col, b, [](lv_event_t *) { goPage(PAGE_LORA); });
     snprintf(b, sizeof b, LV_SYMBOL_UPLOAD "  Web server:  %s", web.running() ? "on" : "off");
     button(col, b, [](lv_event_t *) { goPage(PAGE_WEB); });
+    toggleRow(col, gps.enabled() ? (board.status().gps ? LV_SYMBOL_GPS "  GPS (on)" : LV_SYMBOL_GPS "  GPS (not found)") : LV_SYMBOL_GPS "  GPS (off)", gps.enabled(), [](lv_event_t *e) {
+        bool on = lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED);
+        if (on) { shell.toast("Starting GPS...", 1500); lvport.flushNow(false); }
+        board.setGps(on); rebuild();
+    });
     return col;
 }
 
