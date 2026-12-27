@@ -23,6 +23,7 @@ Screens are captured from the device's own framebuffer.
 - [Releases and updates](#releases-and-updates)
 - [Status: what is tested](#status-what-is-tested)
 - [Documentation](#documentation)
+- [Security](#security)
 - [Contributing](#contributing)
 - [Licence](#licence)
 
@@ -241,6 +242,11 @@ draining battery. [CHANGELOG.md](CHANGELOG.md) lists every change.
 - `lib/`        vendored libraries (epdiy, LVGL, RadioLib, SensorLib, XPowersLib, BQ27220, TinyGPSPlus, JPEGDEC)
 - `boards/`     PlatformIO board definition
 - `tools/`      build helpers and the release script
+
+## Security
+
+How to report a problem privately, what the firmware defends against and its
+known limits are in [SECURITY.md](SECURITY.md).
 
 ## Contributing
 
