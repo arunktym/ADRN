@@ -15,7 +15,7 @@ Speed
 
 New
 - Optional four-digit screen PIN (first item in Settings), asked for at every start and wake, with a growing wait after five
-  wrong tries.
+  wrong tries. A paired Bluetooth keyboard cannot type into a page behind the PIN pad.
 - A picture stored as `/pictures/sleep.jpg` is shown while the board sleeps.
 
 ## 1.0.1

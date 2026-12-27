@@ -1,6 +1,7 @@
 #include "../hal/Log.h"
 #include "BleKeyboard.h"
 #include "../ui/AdrnKeyboard.h"
+#include "../ui/Lock.h"
 #include <NimBLEDevice.h>
 #include <Preferences.h>
 #include <lvgl.h>
@@ -159,6 +160,7 @@ void BleKeyboardHost::tick() {
     if (scanFinished) { scanFinished = false; if (scanDone) { auto cb = scanDone; scanDone = nullptr; cb(found); } }
     uint32_t ev;
     while (keyQ && xQueueReceive(keyQ, &ev, 0) == pdTRUE) {
+        if (screenLock.locked()) continue;           // nothing typed on a paired keyboard reaches a page behind the PIN pad
         if (ev & 0x80000000) AdrnKeyboard::externalKey(ev & 0x7fffffff); else AdrnKeyboard::externalChar(ev);
         lv_disp_trig_activity(nullptr);              // typing is use: no idle sleep in the middle of a sentence
         if (keyCb_) keyCb_();
