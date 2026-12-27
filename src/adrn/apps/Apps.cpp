@@ -281,7 +281,10 @@ static lv_obj_t *buildSettings(lv_obj_t *parent) {
     lv_obj_set_style_pad_row(list, 16, 0);
     char b[96];
 
-    lv_obj_t *l = lv_label_create(list); lv_label_set_text(l, "Backlight"); lv_obj_set_style_text_font(l, &lv_font_montserrat_18, 0);
+    lv_obj_t *l = lv_label_create(list); lv_label_set_text(l, "Security"); lv_obj_set_style_text_font(l, &lv_font_montserrat_18, 0);
+    uiButton(list, screenLock.hasPin() ? LV_SYMBOL_EYE_CLOSE "  Screen PIN: on" : LV_SYMBOL_EYE_CLOSE "  Screen PIN: off (tap to set)", [](lv_event_t *) { screenLock.settings(); });
+
+    l = lv_label_create(list); lv_label_set_text(l, "Backlight"); lv_obj_set_style_text_font(l, &lv_font_montserrat_18, 0);
     lv_obj_t *s = lv_slider_create(list); lv_obj_set_width(s, lv_pct(92)); lv_slider_set_range(s, 0, 100);
     lv_slider_set_value(s, frontlight.level(), LV_ANIM_OFF); lv_obj_add_event_cb(s, lightCb, LV_EVENT_VALUE_CHANGED, nullptr);
     snprintf(b, sizeof b, LV_SYMBOL_POWER "  Switch off when idle: %s", offName(frontlight.autoOff()));
@@ -325,7 +328,6 @@ static lv_obj_t *buildSettings(lv_obj_t *parent) {
       uiButton(list, LV_SYMBOL_REFRESH "  Sync time from the internet", [](lv_event_t *) { if (!wifi.connected()) { shell.toast("Connect to Wi-Fi first"); return; } wifi.resyncTime(); shell.toast("Asking the time servers..."); }); }
     uiButton(list, LV_SYMBOL_LIST "  System information", [](lv_event_t *) { lv_obj_clean(shell.content()); buildStatus(shell.content(), settingsBack); lvport.setRefresh(Refresh::Clean); });
     uiButton(list, LV_SYMBOL_BATTERY_3 "  Battery and sleep", [](lv_event_t *) { batteryPopup(); });
-    uiButton(list, screenLock.hasPin() ? LV_SYMBOL_EYE_CLOSE "  Screen PIN: on" : LV_SYMBOL_EYE_CLOSE "  Screen PIN: off", [](lv_event_t *) { screenLock.settings(); });
     uiButton(list, LV_SYMBOL_SAVE "  Back up settings to the card", [](lv_event_t *) { shell.toast(backupToCard() ? "Settings saved to /adrn/settings-backup.txt" : "Backup failed (card?)", 4000); });
     uiButton(list, LV_SYMBOL_UPLOAD "  Restore settings from the card", [](lv_event_t *e) {
         static uint32_t armed = 0;

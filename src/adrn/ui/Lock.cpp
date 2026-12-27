@@ -76,14 +76,15 @@ static void complete() {
         }
         if (fails) { fails = 0; saveFails(); }
         if (mode == M_UNLOCK) { Log.println("[lock] unlocked"); closePad(); return; }
-        if (removeAfterVerify) { Preferences p; if (p.begin("adrn", false)) { p.remove("pin_h"); p.end(); } closePad(); shell.toast("Screen PIN removed"); return; }
+        if (removeAfterVerify) { Preferences p; if (p.begin("adrn", false)) { p.remove("pin_h"); p.end(); } closePad(); if (shell.currentApp() >= 0) shell.open(shell.currentApp()); shell.toast("Screen PIN removed"); return; }   // reopening the page updates the Settings label
         mode = M_NEW; setTitle(); showDots(); showMsg("Four digits."); return;
     }
     if (mode == M_NEW) { firstEntry = pin; mode = M_REPEAT; setTitle(); showDots(); showMsg(" "); return; }
     if (pin != firstEntry) { mode = M_NEW; firstEntry = ""; setTitle(); showDots(); showMsg("The two did not match. Start again."); return; }
     uint8_t h[32]; pinHash(pin, h); bool ok = false;
     { Preferences p; if (p.begin("adrn", false)) { ok = p.putBytes("pin_h", h, 32) == 32; p.putUChar("pin_fail", 0); p.end(); } }
-    fails = 0; closePad(); shell.toast(ok ? "Screen PIN set" : "The PIN could not be saved", 4000);
+    fails = 0; closePad(); if (shell.currentApp() >= 0) shell.open(shell.currentApp());
+    shell.toast(ok ? "Screen PIN set" : "The PIN could not be saved", 4000);
 }
 
 static void keyCb(lv_event_t *e) {

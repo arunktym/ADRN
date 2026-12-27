@@ -9,8 +9,12 @@ Keys
 - A touch never wakes the board; the "Wake on touch" setting is gone. BOOT wakes from sleep, PWR starts after
   Power off.
 
+Speed
+- Scrolling a long page (Settings, lists) no longer flashes the whole screen for every frame: scroll frames use
+  the quick waveform (about 125 ms instead of 345 ms each) and one clean refresh follows when the list stops.
+
 New
-- Optional four-digit screen PIN (Settings), asked for at every start and wake, with a growing wait after five
+- Optional four-digit screen PIN (first item in Settings), asked for at every start and wake, with a growing wait after five
   wrong tries.
 - A picture stored as `/pictures/sleep.jpg` is shown while the board sleeps.
 

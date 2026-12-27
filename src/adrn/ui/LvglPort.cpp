@@ -93,7 +93,12 @@ void LvglPort::flush(lv_disp_drv_t *drv, const lv_area_t *a, lv_color_t *px) {
                 // a screen-sized change (new app, new page) gets the clean waveform so it is sharp;
                 // small changes (buttons, status) use the quick one
                 float frac = (float)r.width * r.height / ((float)W * H);
-                if (!explicit_ && mode == Refresh::Normal && frac > 0.60f) mode = Refresh::Clean;
+                // A list being dragged, or still gliding after the finger left, redraws most of the screen many times
+                // a second: those frames use the quick waveform, and one clean refresh follows when it comes to rest.
+                if (!explicit_ && mode == Refresh::Normal && frac > 0.60f) {
+                    if (scrolling()) { mode = Refresh::Fast; settle_ = true; }
+                    else mode = Refresh::Clean;
+                }
                 // A pressed button, a switch, the clock, a notice: the black-and-white waveform takes about 86 ms
                 // where the grey one takes 300 ms, whatever the size. Edges are a little rougher until the next page.
                 else if (!explicit_ && mode == Refresh::Normal && frac < 0.20f) mode = Refresh::Fast;
@@ -109,6 +114,16 @@ void LvglPort::flush(lv_disp_drv_t *drv, const lv_area_t *a, lv_color_t *px) {
         pending_ = false;
     }
     lv_disp_flush_ready(drv);
+}
+
+// True while a list follows the finger, glides on after it, or springs back at its end.
+bool LvglPort::scrolling() {
+    static uint32_t lastAt = 0;
+    for (lv_indev_t *in = lv_indev_get_next(nullptr); in; in = lv_indev_get_next(in)) if (lv_indev_get_scroll_obj(in)) { lastAt = millis(); return true; }
+    // The spring-back at the end of a list is an animation that starts as the scroll ends. Other animations
+    // (a notice waiting to disappear, a blinking cursor) must not count, so only the first 600 ms do.
+    if (lastAt && millis() - lastAt < 600 && lv_anim_count_running() > 0) return true;
+    return false;
 }
 
 void LvglPort::pushPending() {
@@ -133,6 +148,7 @@ void LvglPort::flushNow(bool clean) {
 void LvglPort::tick() {
     display.tick();
     if (pending_ && !display.held() && millis() - lastUpdateAt_ >= coalesceMs_ && !touch.isDown()) pushPending();
+    if (settle_ && !touch.isDown() && !scrolling() && millis() - lastUpdateAt_ > 300) { settle_ = false; requestFullClean(); Log.println("[ui] scroll ended, clean refresh"); }   // the scroll has stopped: tidy the page once
 }
 
 void LvglPort::touchCb(lv_indev_drv_t *drv, lv_indev_data_t *data) {

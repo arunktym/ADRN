@@ -33,7 +33,9 @@ private:
     uint32_t lastMs_ = 0;
     uint32_t coalesceMs_ = 0, lastUpdateAt_ = 0;
     bool pending_ = false;
+    bool settle_ = false;             // quick-waveform scroll frames were drawn; a clean refresh is owed
     void pushPending();
+    static bool scrolling();
 public:
     void setCoalesce(uint32_t ms) { coalesceMs_ = ms; }   // merge rapid small updates (typing) into one refresh
     void tick();                                           // call from loop
