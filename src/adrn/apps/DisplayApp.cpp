@@ -118,10 +118,15 @@ static bool renderPicture(const String &path) {
     display.fullClean();
     return true;
 }
+// A picture stored as /pictures/sleep.jpg is shown while the device sleeps, in place of the sleep page.
+bool displaySleepPicture() {
+    static const char *PATH = "/pictures/sleep.jpg";
+    return storage.mounted() && SD.exists(PATH) && renderPicture(PATH);
+}
 static void showPicture(const String &path, bool hang) {
     shell.toast("Rendering...", 1500); lvport.flushNow(false);
     if (!renderPicture(path)) { shell.toast("Could not open that picture (JPEG only)"); return; }
-    if (hang) { delay(300); sleeper.deep(0, false); }
+    if (hang) { delay(300); sleeper.deep(0); }
     pictureTimer = lv_timer_create([](lv_timer_t *) { TouchEvent ev; bool any = false; while (touch.pop(ev)) any = true; if (any) { leavePicture(); shell.toast("Picture closed"); } }, 150, nullptr);
 }
 static String pickedPath; static bool pickHang = false;
@@ -197,7 +202,7 @@ static void showCard(bool hang) {
     if (!contact.isEmpty()) { l = lv_label_create(c); lv_label_set_text(l, contact.c_str()); lv_obj_set_style_text_font(l, &lv_font_montserrat_20, 0); lv_obj_set_width(l, W - qrSize - 12); lv_label_set_long_mode(l, LV_LABEL_LONG_WRAP); lv_obj_set_pos(l, 0, bottomY + 20); }
     lv_obj_add_event_cb(c, closeFull, LV_EVENT_CLICKED, nullptr);
     lvport.setRefresh(Refresh::Clean);
-    if (hang) { lvport.flushNow(false); delay(1500); sleeper.deep(0, false); }
+    if (hang) { lvport.flushNow(false); delay(1500); sleeper.deep(0); }
 }
 static void editCard() {
     lv_obj_t *body = Shell::popup("ID card details", 820);
@@ -225,7 +230,7 @@ static void showSign(bool hang) {
     lv_obj_set_width(l, shell.frameWidth() - 60); lv_label_set_long_mode(l, LV_LABEL_LONG_WRAP); lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0); lv_obj_center(l);
     lv_obj_add_event_cb(c, closeFull, LV_EVENT_CLICKED, nullptr);
     lvport.setRefresh(Refresh::Clean);
-    if (hang) { lvport.flushNow(false); delay(1500); sleeper.deep(0, false); }
+    if (hang) { lvport.flushNow(false); delay(1500); sleeper.deep(0); }
 }
 
 static lv_obj_t *buildDisplay(lv_obj_t *parent) {

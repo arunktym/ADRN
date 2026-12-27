@@ -290,7 +290,7 @@ void WebService::logAccess(const char *ip, const String &what, uint16_t code) {
 
 // ---- settings backup ----
 static const char *BACKUP_STR[] = { "web_name", "web_updir", "ble_kb", "ble_kbname", "ap_pass", "id_name", "id_title", "id_org", "id_phone", "id_email", "id_note", "id_photo", "sign", "tz", "upd_url" };
-static const char *BACKUP_BOOL[] = { "web_books", "web_notes", "web_pics", "web_all", "web_ro", "web_ota", "web_auto", "web_drop", "cal_ok", "wifi_auto", "landscape", "wake_touch" };
+static const char *BACKUP_BOOL[] = { "web_books", "web_notes", "web_pics", "web_all", "web_ro", "web_ota", "web_auto", "web_drop", "cal_ok", "wifi_auto", "landscape" };
 static const char *BACKUP_INT[] = { "cal_t", "cal_b", "cal_l", "cal_r" };
 static const char *BACKUP_U16[] = { "web_port", "web_idle", "web_upcap", "idle_sleep" };
 static const char *BACKUP_U8[] = { "web_scope", "light" };

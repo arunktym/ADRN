@@ -13,17 +13,18 @@ void registerReaderApp();
 void registerFilesApp();
 void sdCardPopup();
 extern uint16_t g_idleSleepMin;               // 0 = never (Settings > Battery and sleep)
-extern bool g_wakeTouch;
-[[noreturn]] void sleepNow();                    // sleep page, then deep sleep; wake on touch follows the setting
+[[noreturn]] void sleepNow();                    // sleep page, then deep sleep; the BOOT key wakes
+[[noreturn]] void powerOffNow();                 // battery path off (PWR key starts); on USB power, deep sleep
+void powerMenu();                                // BOOT key: sleep, power off, lock, restart
 void loadPowerPrefs();                           // memory card info, mount/unmount, format
 void readerOpenFile(const String &path);      // open any book file in the Reader
 void displayShowPicture(const String &path);  // show a JPEG full screen (Display app)
 void notesOpenFile(const String &path);       // open a text file in the Notes editor
 void registerMeshApp();
 bool readerResumeIfSleeping();
+bool displaySleepPicture();                   // draws /pictures/sleep.jpg full screen if the card has one; false when it has none
 bool displayHandleButton();                   // closes a full-screen card, sign or picture; true when there was one
 void notesFlush();                            // writes an open note to the card (before sleep)
-bool readerSideKey();                         // side key pressed: turns the page when a book is showing
 void registerDashboardApp();
 void dashboardLowPowerCycle();
 bool dashboardLowPowerArmed();

@@ -11,6 +11,8 @@ class Shell {
 public:
     void begin(int top, int bottom, int left, int right);
     int frameWidth() const { return frameW_; }
+    int frameX() const { return frameX_; }   // top left of the visible glass on the panel
+    int frameY() const { return frameY_; }
     void registerApp(const AppDef &app);
     void showLauncher();
     void showSplash(const char *version);                 // boot screen: mark, wordmark, version
@@ -35,7 +37,7 @@ public:
     int appIndex(const char *name) const { for (size_t i = 0; i < apps_.size(); i++) if (!strcmp(apps_[i].name, name)) return i; return -1; }
 private:
     lv_obj_t *root_ = nullptr, *frame_ = nullptr, *bar_ = nullptr, *content_ = nullptr;
-    int frameW_ = 540, frameH_ = 960;
+    int frameW_ = 540, frameH_ = 960, frameX_ = 0, frameY_ = 0;
     lv_obj_t *lblTitle_ = nullptr, *lblClock_ = nullptr, *lblBatt_ = nullptr, *lblLink_ = nullptr;
     std::vector<AppDef> apps_;
     int current_ = -1;

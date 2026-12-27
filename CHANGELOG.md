@@ -1,5 +1,19 @@
 # Changes
 
+## Unreleased
+
+Keys
+- The touch home key under the screen works: it returns to the launcher from anywhere.
+- BOOT opens a power menu (Sleep, Power off, Lock screen, Restart); holding it still sleeps at once.
+- The side key opens Mesh. It no longer turns reader pages or goes back.
+- A touch never wakes the board; the "Wake on touch" setting is gone. BOOT wakes from sleep, PWR starts after
+  Power off.
+
+New
+- Optional four-digit screen PIN (Settings), asked for at every start and wake, with a growing wait after five
+  wrong tries.
+- A picture stored as `/pictures/sleep.jpg` is shown while the board sleeps.
+
 ## 1.0.1
 
 Power and sleep

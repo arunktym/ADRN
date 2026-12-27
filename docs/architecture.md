@@ -62,7 +62,8 @@ Presets in `Radio.h` cover the 915 MHz band used in Australia.
 ## Power
 
 Idle deep sleep is optional (Settings, Battery and sleep). Wake sources are
-BOOT, touch when enabled, and the RTC for the dashboard's timer mode. "Power
+BOOT and the RTC for the dashboard's timer mode; the touch controller is put
+to sleep and never wakes the board. "Power
 off" puts the charger in ship mode; the PWR key on the charger's QON pin
 starts the board again. The frontlight level is kept across sleep.
 

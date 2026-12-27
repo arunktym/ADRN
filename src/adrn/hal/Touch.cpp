@@ -7,6 +7,9 @@
 
 namespace adrn {
 Touch touch;
+// The home key under the screen is reported by the touch chip with every read while a finger is on it.
+static volatile bool homeSeen = false;
+static void homeKeyCb(void *) { homeSeen = true; }
 
 bool Touch::begin() {
     drv_.setPins(PIN_TOUCH_RST, PIN_TOUCH_INT);
@@ -17,6 +20,7 @@ bool Touch::begin() {
     }
     if (!ok_) return false;
     drv_.setInterruptMode(LOW_LEVEL_QUERY);
+    drv_.setHomeButtonCallback(homeKeyCb, nullptr);
     q_ = xQueueCreate(32, sizeof(TouchEvent));
     // core 1: the Arduino loop (and the display refresh) run on core 0 on this board
     xTaskCreatePinnedToCore(taskEntry, "touch", 4096, this, 3, nullptr, 1);
@@ -30,10 +34,13 @@ void Touch::task() {
     bool wasDown = false;
     uint32_t lastMove = 0;
     int emptyReads = 0;
+    bool homeDown = false; int homeMiss = 0;
     for (;;) {
         // read the point registers directly: the INT line pulses on every report cycle and
         // would look like a finger lifting and landing again
         uint8_t n = drv_.getPoint(x, y, 1);
+        if (homeSeen) { homeSeen = false; homeMiss = 0; if (!homeDown) { homeDown = true; buttons.homeTouched(); } }   // one event per touch of the key
+        else if (homeDown && ++homeMiss >= 4) homeDown = false;
         if (n > 0 && display.landscape()) { int16_t px = x[0], py = y[0]; x[0] = py; y[0] = display.height() - 1 - px; }   // panel reports portrait coordinates
         bool nowDown;
         if (n > 0) { emptyReads = 0; nowDown = true; }

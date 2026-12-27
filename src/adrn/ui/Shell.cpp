@@ -19,7 +19,7 @@ void Shell::begin(int top, int bottom, int left, int right) {
     lv_obj_set_style_bg_color(root_, lv_color_white(), 0);
     lv_obj_clear_flag(root_, LV_OBJ_FLAG_SCROLLABLE);
     int W = lv_disp_get_hor_res(NULL), H = lv_disp_get_ver_res(NULL);
-    frameW_ = W - left - right; frameH_ = H - top - bottom;
+    frameW_ = W - left - right; frameH_ = H - top - bottom; frameX_ = left; frameY_ = top;
     frame_ = lv_obj_create(root_);
     lv_obj_remove_style_all(frame_);
     lv_obj_set_pos(frame_, left, top);
@@ -141,6 +141,7 @@ void Shell::showLauncher() {
 
 void Shell::open(int i) {
     if (i < 0 || i >= (int)apps_.size()) return;
+    closePopup(); AdrnKeyboard::destroy(); quickPanel.close();   // a key press can open an app from anywhere
     lvport.setRefresh(Refresh::Clean);
     lv_obj_clean(content_);
     current_ = i;

@@ -17,7 +17,6 @@ public:
     void inject(int16_t x, int16_t y, bool pressed) { TouchEvent ev{ x, y, pressed, millis() }; if (q_) xQueueSend(q_, &ev, 0); lastX_ = x; lastY_ = y; down_ = pressed; }
     void lastPoint(int16_t &x, int16_t &y) const { x = lastX_; y = lastY_; }
     void sleep() { if (ok_) drv_.sleep(); }
-    void onHomeButton(void (*cb)(void *), void *user) { if (ok_) drv_.setHomeButtonCallback(cb, user); }
 private:
     TouchDrvGT911 drv_;
     bool ok_ = false;

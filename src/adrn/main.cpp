@@ -10,6 +10,7 @@
 #include "apps/Apps.h"
 #include "ui/Calibrate.h"
 #include "ui/QuickPanel.h"
+#include "ui/Lock.h"
 #include "net/WifiManager.h"
 #include "net/WebService.h"
 #include "input/BleKeyboard.h"
@@ -20,11 +21,13 @@ using namespace adrn;
 
 static void onButton(Btn b, BtnEvent e) {
     lv_disp_trig_activity(nullptr);                  // a key press is use: no idle sleep or light-off in the middle of page turning
-    if (e == BtnEvent::Click && displayHandleButton()) return;
-    if (b == Btn::Side && e == BtnEvent::Click) { if (readerSideKey()) return; if (shell.currentApp() >= 0) shell.back(); else lvport.requestFullClean(); }
-    if (b == Btn::Side && e == BtnEvent::LongPress) lvport.requestFullClean();
     if (b == Btn::Boot && e == BtnEvent::LongPress) sleepNow();
-    if (b == Btn::Boot && e == BtnEvent::Click) shell.back();
+    if (screenLock.locked() || !shell.content()) return;   // nothing behind the PIN pad is reachable from the keys
+    if (e == BtnEvent::Click && displayHandleButton()) return;   // a full-screen picture, card or sign closes first
+    if (b == Btn::Home) shell.showLauncher();
+    if (b == Btn::Side && e == BtnEvent::Click) shell.open(shell.appIndex("Mesh"));
+    if (b == Btn::Side && e == BtnEvent::LongPress) lvport.requestFullClean();
+    if (b == Btn::Boot && e == BtnEvent::Click) powerMenu();
 }
 
 // On battery, stop before the cell is empty: a brown-out in the middle of a card write or a panel refresh
@@ -44,7 +47,7 @@ static void batteryGuard() {
     display.powerOff();
     sleeper.flush(); storage.end();                  // an open note, contacts, and a clean card before the power goes
     if (power.powerOff()) delay(3000);               // battery path opens here
-    sleeper.deep(0, false);                          // charger refused: sleep, BOOT wakes
+    sleeper.deep(0);                          // charger refused: sleep, BOOT wakes
 }
 
 void setup() {
@@ -83,16 +86,17 @@ void setup() {
         shell.refreshStatus();
         shell.showLauncher();
         quickPanel.attach(lv_scr_act());
+        if (!(dashboardLowPowerArmed() && sleeper.lastWake() == WakeSource::Timer)) screenLock.lock();   // every start and wake, when a PIN is set
     if (dashboardLowPowerArmed()) {
         if (sleeper.lastWake() == WakeSource::Timer) {
             // this path never reaches loop(): check the battery here, or days of timer wakes run the cell flat
             const BatteryInfo &b = power.last();
-            if (!b.usb && b.mv && b.mv < BATT_EMPTY_MV) { dashboardArm(false); Shell::showOffScreen("Battery empty", "Connect USB power to charge, then hold the PWR key."); display.powerOff(); sleeper.flush(); storage.end(); if (power.powerOff()) delay(3000); sleeper.deep(0, false); }
+            if (!b.usb && b.mv && b.mv < BATT_EMPTY_MV) { dashboardArm(false); Shell::showOffScreen("Battery empty", "Connect USB power to charge, then hold the PWR key."); display.powerOff(); sleeper.flush(); storage.end(); if (power.powerOff()) delay(3000); sleeper.deep(0); }
             dashboardLowPowerCycle();                                                  // never returns
         }
-        dashboardArm(false);                                                       // touch or button: back to normal
+        dashboardArm(false);                                                       // woken by the key: back to normal
     }
-    if (sleeper.lastWake() == WakeSource::Button || sleeper.lastWake() == WakeSource::Touch) readerResumeIfSleeping();
+    if (sleeper.lastWake() == WakeSource::Button) readerResumeIfSleeping();
     }
     Log.printf("ADRN ready, heap %u psram %u\n", ESP.getFreeHeap(), ESP.getFreePsram());
 }
@@ -105,7 +109,7 @@ static void serialCommands() {
     if (line == "R") { Log.println("[cmd] restart"); delay(100); ESP.restart(); }
     if (line == "Z") { Rtc::applyTimeZone(); return; }   // logs zone and local time
 #ifndef ADRN_RELEASE   // test hooks: injected input and radio traffic are left out of release images
-    if (line == "O") { Shell::showOffScreen("Sleeping", g_wakeTouch ? "Press BOOT or touch the screen to wake." : "Press BOOT to wake."); return; }   // the sleep page without sleeping, for a screenshot; R restarts
+    if (line == "O") { if (!displaySleepPicture()) Shell::showOffScreen("Sleeping", "Press BOOT to wake."); return; }   // the sleep page without sleeping, for a screenshot; R restarts
     if (line == "C") {   // memory card write/read check
         const char *path = "/adrn/cardtest.tmp"; bool ok = false;
         File f = SD.open(path, FILE_WRITE); if (f) { for (int i = 0; i < 64; i++) f.println("ADRN card test 0123456789"); f.close(); }
@@ -122,6 +126,10 @@ static void serialCommands() {
     if (line == "X0" || line == "X1") { McSettings s = meshcore.settings(); s.enabled = line == "X1"; meshcore.saveSettings(s); board.setLoRa(s.enabled); return; }
     if (line == "B") { onButton(Btn::Side, BtnEvent::Click); return; }
     if (line == "H") { onButton(Btn::Boot, BtnEvent::Click); return; }
+    if (line == "PIN") { screenLock.settings(); return; }
+    if (line == "LK") { screenLock.lock(); return; }
+    if (line == "K") { onButton(Btn::Home, BtnEvent::Click); return; }
+    if (line == "MC") { meshClearMessages(); Log.println("[cmd] mesh messages deleted"); return; }
     if (line == "Q") { if (quickPanel.isOpen()) quickPanel.close(); else quickPanel.open(); return; }
     if (line == "N") { wifi.setAutoConnect(true); Log.println("[cmd] wifi auto-connect on"); return; }
     if (line == "L") { Display::setLandscape(!display.landscape()); Log.printf("[cmd] landscape %s, restarting\n", display.landscape() ? "off" : "on"); delay(100); ESP.restart(); }

@@ -61,7 +61,7 @@ static lv_obj_t *buildDashboard(lv_obj_t *parent) {
     });
     snprintf(b, sizeof b, LV_SYMBOL_POWER "  Low power: redraw every %u min", lowPowerMin());
     uiButton(col, b, [](lv_event_t *e) { static const uint16_t v[] = { 5, 15, 30, 60 }; int i = 0; for (int k = 0; k < 4; k++) if (v[k] == lowPowerMin()) i = k; setLowPowerMin(v[(i + 1) % 4]); char t[96]; snprintf(t, sizeof t, LV_SYMBOL_POWER "  Low power: redraw every %u min", lowPowerMin()); lv_label_set_text(lv_obj_get_child(lv_event_get_target(e), 0), t); });
-    uiButton(col, LV_SYMBOL_POWER "  Start low-power dashboard", [](lv_event_t *) { dashboardArm(true); shell.toast("Low-power dashboard. Touch or BOOT returns to normal."); lvport.flushNow(false); delay(1200); sleeper.deep(lowPowerMin() * 60, true); });
+    uiButton(col, LV_SYMBOL_POWER "  Start low-power dashboard", [](lv_event_t *) { dashboardArm(true); shell.toast("Low-power dashboard. BOOT returns to normal."); lvport.flushNow(false); delay(1200); sleeper.deep(lowPowerMin() * 60); });
     uiText(col, "Low-power mode sleeps between redraws (days of battery). Wi-Fi is used briefly each cycle for the clock, weather and checks.");
     return col;
 }
@@ -75,6 +75,6 @@ void dashboardLowPowerCycle() {
     shell.open(shell.appIndex("Dashboard"));
     lvport.setRefresh(Refresh::Clean); lvport.flushNow(false); delay(1500);
     Log.println("[dash] cycle done, sleeping");
-    sleeper.deep(lowPowerMin() * 60, true);
+    sleeper.deep(lowPowerMin() * 60);
 }
 }

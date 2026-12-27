@@ -40,6 +40,8 @@ static void readSide() {
         sideLowReads = 0;
     }
 }
+static std::atomic<uint8_t> homeClicks{0};
+void Buttons::homeTouched() { if (homeClicks.load() < 2) homeClicks++; }
 void Buttons::sample() { sampledByTask = true; readSide(); }
 
 void Buttons::begin() {
@@ -86,6 +88,7 @@ void Buttons::poll() {
     { uint32_t at = sidePressAt; if (sideIsDown && !sideLongFired_ && (int32_t)(millis() - at) > (int32_t)LONG_MS) { sideLongFired_ = true; if (cb_) cb_(Btn::Side, BtnEvent::LongPress); } }
     if (sideLongPending.exchange(false) && !sideLongFired_ && cb_) cb_(Btn::Side, BtnEvent::LongPress);     // held and released while the loop was busy
     if (!sideIsDown) sideLongFired_ = false;
+    while (homeClicks.load()) { homeClicks--; Log.println("[btn] home key"); if (cb_) cb_(Btn::Home, BtnEvent::Click); }
     while (sideClicks.load()) { sideClicks--; Log.println("[btn] side click"); if (cb_) cb_(Btn::Side, BtnEvent::Click); }
 }
 }

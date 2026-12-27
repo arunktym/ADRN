@@ -22,6 +22,9 @@ extern "C" {
 #include "../ui/Shell.h"
 #include "../ui/LvglPort.h"
 #include "../ui/Calibrate.h"
+#include "../ui/Lock.h"
+#include "../ui/QuickPanel.h"
+#include "../ui/AdrnKeyboard.h"
 #include "../input/BleKeyboard.h"
 #include "../hal/Board.h"
 #include <WiFi.h>
@@ -101,13 +104,37 @@ static lv_obj_t *buildSettings(lv_obj_t *parent);
 static const char *offName(uint16_t s) { return s == 0 ? "never" : s == 30 ? "30 s" : s == 120 ? "2 min" : s == 600 ? "10 min" : "30 min"; }
 
 // ---- power prefs, settings backup, firmware update ----
-uint16_t g_idleSleepMin = 0; bool g_wakeTouch = true;
+uint16_t g_idleSleepMin = 0;
 void sleepNow() {
-    Shell::showOffScreen("Sleeping", g_wakeTouch ? "Press BOOT or touch the screen to wake." : "Press BOOT to wake.");
-    sleeper.deep(0, g_wakeTouch);
+    if (!displaySleepPicture()) Shell::showOffScreen("Sleeping", "Press BOOT to wake.");
+    sleeper.deep(0);
 }
-void loadPowerPrefs() { Preferences p; if (p.begin("adrn", true)) { g_idleSleepMin = p.getUShort("idle_sleep", 0); g_wakeTouch = p.getBool("wake_touch", true); p.end(); } }
-static void savePowerPrefs() { Preferences p; if (p.begin("adrn", false)) { p.putUShort("idle_sleep", g_idleSleepMin); p.putBool("wake_touch", g_wakeTouch); p.end(); } }
+void powerOffNow() {
+    Shell::closePopup();
+    // USB keeps the board powered whatever the charger does: deep sleep is as far off as it goes
+    if (power.read().usb || !power.chargerOk()) { Shell::showOffScreen("Switched off", "Press BOOT to start."); sleeper.deep(0); }
+    Shell::showOffScreen("Powered off", "Hold the PWR key for a second to start.");
+    display.powerOff();
+    sleeper.flush(); storage.end();             // an open note, contacts, and a clean card before the power goes
+    if (power.powerOff()) delay(3000);          // the battery path opens and the board loses power here
+    sleeper.deep(0);                            // still running (USB just plugged in, charger refused): sleep, BOOT wakes
+}
+// BOOT key: the power menu. A second press of the key closes it.
+static bool powerMenuUp = false;
+void powerMenu() {
+    if (powerMenuUp && Shell::popupOpen()) { Shell::closePopup(); return; }
+    AdrnKeyboard::destroy(); quickPanel.close();
+    lv_obj_t *body = Shell::popup("Power", screenLock.hasPin() ? 520 : 450);
+    powerMenuUp = true; lv_obj_add_event_cb(body, [](lv_event_t *) { powerMenuUp = false; }, LV_EVENT_DELETE, nullptr);
+    lv_obj_set_flex_flow(body, LV_FLEX_FLOW_COLUMN); lv_obj_set_style_pad_row(body, 12, 0);
+    uiButton(body, LV_SYMBOL_POWER "  Sleep (BOOT wakes)", [](lv_event_t *) { Shell::closePopup(); sleepNow(); });
+    uiButton(body, power.last().usb ? LV_SYMBOL_CLOSE "  Switch off (BOOT starts)" : LV_SYMBOL_CLOSE "  Power off (PWR key starts)", [](lv_event_t *) { powerOffNow(); });
+    if (screenLock.hasPin()) uiButton(body, LV_SYMBOL_EYE_CLOSE "  Lock screen", [](lv_event_t *) { Shell::closePopup(); screenLock.lock(); });
+    uiButton(body, LV_SYMBOL_REFRESH "  Restart", [](lv_event_t *) { Shell::closePopup(); shell.toast("Restarting..."); lvport.flushNow(false); sleeper.flush(); delay(500); ESP.restart(); });
+    uiButton(body, "Cancel", [](lv_event_t *) { Shell::closePopup(); });
+}
+void loadPowerPrefs() { Preferences p; if (p.begin("adrn", true)) { g_idleSleepMin = p.getUShort("idle_sleep", 0); p.end(); } }
+static void savePowerPrefs() { Preferences p; if (p.begin("adrn", false)) { p.putUShort("idle_sleep", g_idleSleepMin); p.end(); } }
 static const char *BACKUP_PATH = "/adrn/settings-backup.txt";
 
 static void batteryPopup() {
@@ -122,21 +149,11 @@ static void batteryPopup() {
     snprintf(t, sizeof t, "%u%%   %u mV   %+d mA\n%u of %u mAh   %.1f C\n%s", b.soc, b.mv, b.ma, b.remainMah, b.fullMah, b.tempC, est.c_str());
     lv_obj_t *l = uiText(body, t); lv_obj_set_style_text_font(l, &lv_font_montserrat_18, 0);
     lv_obj_t *bar = lv_bar_create(body); lv_obj_set_size(bar, lv_pct(100), 22); lv_bar_set_range(bar, 0, 100); lv_bar_set_value(bar, b.soc, LV_ANIM_OFF);
-    uiText(body, "Deep sleep uses almost no power; the e-paper keeps its image. Wake with the BOOT button, or a touch when enabled.");
+    uiText(body, "Deep sleep uses almost no power; the e-paper keeps its image. Only the BOOT key wakes it; a touch never does.");
     auto idleText = [](char *o, size_t n) { if (g_idleSleepMin) snprintf(o, n, LV_SYMBOL_POWER "  Sleep when idle: %u min", g_idleSleepMin); else snprintf(o, n, LV_SYMBOL_POWER "  Sleep when idle: never"); };
     idleText(t, sizeof t);
     uiButton(body, t, [](lv_event_t *e) { static const uint16_t v[] = { 0, 5, 15, 30, 60, 120 }; int i = 0; for (int k = 0; k < 6; k++) if (v[k] == g_idleSleepMin) i = k; g_idleSleepMin = v[(i + 1) % 6]; savePowerPrefs(); char o[64]; if (g_idleSleepMin) snprintf(o, sizeof o, LV_SYMBOL_POWER "  Sleep when idle: %u min", g_idleSleepMin); else snprintf(o, sizeof o, LV_SYMBOL_POWER "  Sleep when idle: never"); lv_label_set_text(lv_obj_get_child(lv_event_get_target(e), 0), o); });
-    uiToggle(body, "Wake on touch", g_wakeTouch, [](lv_event_t *e) { g_wakeTouch = lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED); savePowerPrefs(); });
-    uiButton(body, LV_SYMBOL_CLOSE "  Power off (PWR key turns it on)", [](lv_event_t *) {
-        Shell::closePopup();
-        // USB keeps the board powered whatever the charger does: sleep without touch wake is as far off as it goes
-        if (power.read().usb || !power.chargerOk()) { Shell::showOffScreen("Switched off", "Press BOOT to start."); sleeper.deep(0, false); }
-        Shell::showOffScreen("Powered off", "Hold the PWR key to start.");
-        display.powerOff();
-        sleeper.flush(); storage.end();             // an open note, contacts, and a clean card before the power goes
-        if (power.powerOff()) delay(3000);          // the battery path opens and the board loses power here
-        sleeper.deep(0, false);                     // still running (USB just plugged in, charger refused): sleep, BOOT wakes
-    });
+    uiButton(body, LV_SYMBOL_CLOSE "  Power off (PWR key turns it on)", [](lv_event_t *) { powerOffNow(); });
     uiButton(body, LV_SYMBOL_POWER "  Deep sleep now", [](lv_event_t *) { Shell::closePopup(); sleepNow(); });
 }
 
@@ -308,6 +325,7 @@ static lv_obj_t *buildSettings(lv_obj_t *parent) {
       uiButton(list, LV_SYMBOL_REFRESH "  Sync time from the internet", [](lv_event_t *) { if (!wifi.connected()) { shell.toast("Connect to Wi-Fi first"); return; } wifi.resyncTime(); shell.toast("Asking the time servers..."); }); }
     uiButton(list, LV_SYMBOL_LIST "  System information", [](lv_event_t *) { lv_obj_clean(shell.content()); buildStatus(shell.content(), settingsBack); lvport.setRefresh(Refresh::Clean); });
     uiButton(list, LV_SYMBOL_BATTERY_3 "  Battery and sleep", [](lv_event_t *) { batteryPopup(); });
+    uiButton(list, screenLock.hasPin() ? LV_SYMBOL_EYE_CLOSE "  Screen PIN: on" : LV_SYMBOL_EYE_CLOSE "  Screen PIN: off", [](lv_event_t *) { screenLock.settings(); });
     uiButton(list, LV_SYMBOL_SAVE "  Back up settings to the card", [](lv_event_t *) { shell.toast(backupToCard() ? "Settings saved to /adrn/settings-backup.txt" : "Backup failed (card?)", 4000); });
     uiButton(list, LV_SYMBOL_UPLOAD "  Restore settings from the card", [](lv_event_t *e) {
         static uint32_t armed = 0;

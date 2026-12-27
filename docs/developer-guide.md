@@ -55,14 +55,16 @@ images (`tools/release.sh`, built with `ADRN_RELEASE`) keep only `S`, `W`,
 |---|---|
 | `S` | dump the framebuffer as hex between `FBDUMP w h rot` and `FBEND` |
 | `T x y`, `D x y`, `U x y` | tap, press, release at screen coordinates |
-| `B`, `H` | side key click, BOOT click |
+| `B`, `H`, `K` | side key click, BOOT click, home key |
+| `PIN`, `LK` | open the screen PIN settings; lock the screen now |
+| `MC` | delete all stored mesh messages |
 | `Q` | open or close the quick panel |
 | `W` | start the web server |
 | `N` | Wi-Fi auto-connect on |
 | `L` | toggle landscape and restart |
 | `Z` | print the time zone and local time |
 | `A`, `P`, `M <hex>` | mesh: flood advert, hello on Public, inject a packet |
-| `O` | show the sleep page without sleeping (for a screenshot; `R` restarts) |
+| `O` | show the sleep page (or the sleep picture) without sleeping (for a screenshot; `R` restarts) |
 | `C` | memory card write and read check |
 | `G1`, `G0`, `GR` | GPS on, off, two seconds of raw module output |
 | `X1`, `X0` | LoRa radio (mesh) on, off |

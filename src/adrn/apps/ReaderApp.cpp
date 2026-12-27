@@ -143,7 +143,7 @@ static void readerMenu() {
     uiButton(body, b, [](lv_event_t *e) { static const uint8_t v[] = { 1, 4, 8, 16, 32 }; int i = 0; for (int k = 0; k < 5; k++) if (v[k] == prefs.cleanEvery) i = k; prefs.cleanEvery = v[(i + 1) % 5]; savePrefs(); char t[90]; snprintf(t, sizeof t, LV_SYMBOL_REFRESH "  Full clean every %d pages", prefs.cleanEvery); lv_label_set_text(lv_obj_get_child(lv_event_get_target(e), 0), t); });
     snprintf(b, sizeof b, LV_SYMBOL_POWER "  Sleep when idle: %s", prefs.idleSleepMin ? (String(prefs.idleSleepMin) + " min").c_str() : "never");
     uiButton(body, b, [](lv_event_t *e) { static const uint8_t v[] = { 0, 5, 10, 30 }; int i = 0; for (int k = 0; k < 4; k++) if (v[k] == prefs.idleSleepMin) i = k; prefs.idleSleepMin = v[(i + 1) % 4]; savePrefs(); char t[90]; snprintf(t, sizeof t, LV_SYMBOL_POWER "  Sleep when idle: %s", prefs.idleSleepMin ? (String(prefs.idleSleepMin) + " min").c_str() : "never"); lv_label_set_text(lv_obj_get_child(lv_event_get_target(e), 0), t); });
-    uiButton(body, LV_SYMBOL_POWER "  Sleep now (page stays on screen)", [](lv_event_t *) { Shell::closePopup(); savePos(); shell.toast("Sleeping. BOOT or touch wakes into the book.", 1500); lvport.flushNow(false); delay(1600); sleeper.deep(0, true); });
+    uiButton(body, LV_SYMBOL_POWER "  Sleep now (page stays on screen)", [](lv_event_t *) { Shell::closePopup(); savePos(); shell.toast("Sleeping. BOOT wakes into the book.", 1500); lvport.flushNow(false); delay(1600); sleeper.deep(0); });
     uiButton(body, LV_SYMBOL_LEFT "  Back to library", [](lv_event_t *) { Shell::closePopup(); backToLibrary(); });
 }
 
@@ -197,7 +197,7 @@ static void buildReadingScreen() {
     if (indexTimer) { lv_timer_del(indexTimer); indexTimer = nullptr; }
     if (!pager.indexed()) indexTimer = lv_timer_create([](lv_timer_t *t) { if (pager.indexMore(30)) { lv_timer_del(t); indexTimer = nullptr; updateFooter(); } }, 200, nullptr);
     if (idleTimer) { lv_timer_del(idleTimer); idleTimer = nullptr; }
-    idleTimer = lv_timer_create([](lv_timer_t *) { if (prefs.idleSleepMin && lv_disp_get_inactive_time(nullptr) > (uint32_t)prefs.idleSleepMin * 60000UL && !bookId.isEmpty()) { savePos(); Log.println("[reader] idle sleep"); sleeper.deep(0, true); } }, 5000, nullptr);
+    idleTimer = lv_timer_create([](lv_timer_t *) { if (prefs.idleSleepMin && lv_disp_get_inactive_time(nullptr) > (uint32_t)prefs.idleSleepMin * 60000UL && !bookId.isEmpty()) { savePos(); Log.println("[reader] idle sleep"); sleeper.deep(0); } }, 5000, nullptr);
     display.setPolicy(Refresh::Normal);
 }
 static void relayout() { uint32_t off = pager.pageStart(page); buildReadingScreen(); page = pager.pageForOffset(off); showPage(true); }
@@ -300,11 +300,6 @@ bool readerResumeIfSleeping() {
     Preferences p; String path; if (p.begin("books", true)) { path = p.isKey("rd_open") ? p.getString("rd_open", "") : String(); p.end(); }
     if (path.isEmpty() || !SD.exists(path)) return false;
     shell.open(shell.appIndex("Reader")); openBook(path); return true;
-}
-// Side key while a book is on the screen: next page. False when the reader is not showing a page.
-bool readerSideKey() {
-    if (!pageLbl || bookId.isEmpty() || shell.currentApp() != shell.appIndex("Reader") || Shell::popupOpen() || quickPanel.isOpen()) return false;
-    nextPage(); return true;
 }
 void readerOpenFile(const String &path) { shell.open(shell.appIndex("Reader")); openBook(path); }
 void registerReaderApp() { shell.registerApp({ "Reader", LV_SYMBOL_FILE, [](lv_obj_t *p) { selMode = false; selected.clear(); return buildReader(p); } }); }

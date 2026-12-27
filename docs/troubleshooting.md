@@ -67,8 +67,12 @@ the same network. Some computers route the home subnet through a VPN; bind
 curl or the browser to the local interface in that case.
 
 **The board switched itself off.** Sleep when idle is set under Battery and
-sleep; press BOOT, or touch the screen when Wake on touch is on. After Power
-off, hold the PWR key.
+sleep; press BOOT. A touch does not wake it. After Power off, hold the PWR
+key for a second.
+
+**The PIN is forgotten.** Erase the flash over USB (`esptool.py erase_flash`)
+and install the firmware again. Settings are lost; the memory card is not
+touched.
 
 **The board wakes again right after going to sleep.** Firmware before 1.0.1
 went to sleep while BOOT was still held, or while the touch line was still

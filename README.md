@@ -46,7 +46,7 @@ Screens are captured from the device's own framebuffer.
 - **Web UI**: file manager, text drop, screen capture, logs and
   settings in the browser, protected by digest authentication.
 - **Settings**: backlight, idle switch-off, time zone, date and time, landscape
-  or portrait, battery and sleep (idle deep sleep, wake on touch), settings
+  or portrait, battery and sleep (idle deep sleep), an optional four-digit screen PIN, settings
   backup and restore to the card, firmware update check.
 - **Quick panel**: swipe down from the top for Wi-Fi, web, hotspot, screen
   clean, fast or quality refresh, light, rotation and sleep.
@@ -95,10 +95,13 @@ The radio listens only while the device is awake. More in [docs/mesh.md](docs/me
 
 | Key | Short press | Long press |
 |---|---|---|
-| BOOT | home (closes any popup or keyboard) | hold 2.5 s: deep sleep, BOOT or touch wakes |
-| Side key (S3, on the IO expander) | back | hold 2.5 s: clean the screen |
+| Home (touch key under the screen) | home: back to the launcher, closing any popup or keyboard | |
+| BOOT | power menu: sleep, power off, lock, restart | hold 2.5 s: deep sleep at once |
+| Side key (S3, on the IO expander) | opens Mesh | hold 2.5 s: clean the screen |
 | PWR | wired to the charger's QON pin, not to the CPU: starts the board after "Power off" | hold about 8 s: hardware reset of the battery path |
 | RST | reset | |
+
+Only BOOT wakes the board from sleep, and only PWR starts it after Power off; a touch never wakes it.
 
 "Power off" in Settings > Battery and sleep switches the battery path off
 (charger ship mode). It only works on battery; on USB power the board stays on.
@@ -212,7 +215,7 @@ Version 1.0.1 was checked on the hardware before release:
 
 | Area | Result |
 |---|---|
-| Sleep and wake (BOOT, touch) | works; the board stays asleep |
+| Sleep and wake (BOOT) | works; the board stays asleep |
 | LoRa transmit | works on every preset tried, also during memory card writes |
 | LoRa receive | the radio listens and reports a clean channel; not yet confirmed against a second node |
 | Memory card, Wi-Fi, clock sync | work |

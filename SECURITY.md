@@ -25,6 +25,9 @@ Only the latest release receives fixes.
   signature made with the key the installed firmware was built with, and
   only if the image is newer than the installed one.
 - **Release images** leave out the serial test commands.
+- **Screen PIN** (optional, four digits). Asked for at every start and wake.
+  Only a hash tied to the device is stored. Wrong tries are counted across
+  restarts and slowed down after the fifth.
 
 ## Known limits
 
@@ -35,3 +38,7 @@ Only the latest release receives fixes.
 - Mesh traffic on public channels is readable by anyone with the channel
   key; the Public channel's key is public by design.
 - Files on the memory card are not encrypted.
+- The screen PIN locks the screens only. It does not protect the memory
+  card or the flash chip, and four digits can be tried out by anyone who
+  reads the flash. The web UI keeps working with its own password while the
+  screen is locked.

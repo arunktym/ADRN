@@ -44,10 +44,17 @@ Swipe up, tap the X or tap outside the panel to close it.
 
 | Key | Short press | Long press (2.5 s) |
 |---|---|---|
-| BOOT | home: back to the launcher, closing any popup or keyboard | deep sleep |
-| Side key | next page while reading; elsewhere back one page (on the home screen: clean the screen) | clean the screen |
+| Home (touch key under the screen) | home: back to the launcher, closing any popup or keyboard | |
+| BOOT | power menu: Sleep, Power off, Lock screen (when a PIN is set), Restart; a second press closes it | deep sleep at once |
+| Side key | opens Mesh | clean the screen |
 | PWR | starts the board after Power off | hardware reset of the battery path after about 8 s |
 | RST | reset | |
+
+Only BOOT wakes the board from sleep; a touch never does. The PWR key is
+wired to the charger, not to the processor, so the firmware cannot see it
+being pressed: it can start the board after Power off, and nothing else.
+While a full-screen picture, card or sign is showing, the first key press
+closes it.
 
 ## Reader
 
@@ -63,8 +70,8 @@ Copy files to the card or upload them from the web UI.
 
 While reading:
 
-- Tap the right half of the page or press the side key for the next page,
-  the left half for the previous page.
+- Tap the right half of the page for the next page, the left half for the
+  previous page.
 - Menu opens chapters, bookmarks (add, jump, hold to remove), search with
   next match, font and spacing choices, "Sleep now" which keeps the page on
   the screen and reopens the book when you wake the board, and Delete.
@@ -93,7 +100,7 @@ Messages that arrive while you are elsewhere show as a toast.
 Clock, battery, weather for a location you set (latitude, longitude) and
 counters for books, notes and mesh packets. "Start low-power dashboard" sleeps between redraws, waking
 every N minutes to refresh the clock and weather over Wi-Fi; that gives days
-of battery. Any touch or key returns to normal use.
+of battery. BOOT returns to normal use.
 
 ## Notes
 
@@ -157,13 +164,27 @@ the card.
 
 **Battery and sleep** shows charge, voltage, current, temperature and an
 estimate of the remaining time. Sleep when idle sends the board to deep sleep
-after a chosen number of minutes of no touch; Wake on touch chooses whether a
-tap wakes it or only BOOT; the setting applies to every way of going to sleep
-except the reader's and the low-power dashboard's own. Going to sleep replaces
-the page with a plain "Sleeping" page, so the panel never keeps a page that
-looks live. Power off cuts the battery path entirely; the PWR key starts the
-board again. On USB power the board cannot lose power, so Power off shows
-"Switched off" and sleeps with touch wake disabled; BOOT starts it.
+after a chosen number of minutes of no touch. Only BOOT wakes it. Going to
+sleep replaces the page with a plain "Sleeping" page, so the panel never
+keeps a page that looks live. Power off cuts the battery path entirely; the
+PWR key starts the board again. On USB power the board cannot lose power, so
+Power off shows "Switched off" and sleeps; BOOT starts it.
+
+**Sleep picture.** A JPEG stored on the card as `/pictures/sleep.jpg` is
+shown while the board sleeps, in place of the "Sleeping" page. 540 x 960
+pixels fills the screen in portrait; save it as a baseline (not progressive)
+JPEG. Remove the file to get the plain page back.
+
+**Screen PIN** sets a four-digit PIN that is asked for at every start and
+every wake from sleep, and from "Lock screen" in the power menu. Until it is
+entered, nothing behind the PIN pad can be used and the Home and side keys
+do nothing. Five wrong tries are free; after that each further wrong try
+doubles a wait, from 30 seconds up to 15 minutes, and a restart does not
+reset the count. Changing or removing the PIN needs the current one. The PIN
+keeps a finder out of the screens; it does not encrypt anything: the memory
+card can still be read in another device. A forgotten PIN is cleared by
+erasing the flash over USB (`esptool.py erase_flash`) and installing the
+firmware again, which also clears the settings.
 
 **Firmware update** reads a `release.json` from the update URL, compares the
 version with the running one and offers to download and install the new
