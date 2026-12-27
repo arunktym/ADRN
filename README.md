@@ -3,13 +3,37 @@
 Free and open-source firmware from [Pentapod](https://pentapod.io) for the LilyGO T5 E-Paper S3 Pro: an e-book reader, MeshCore mesh
 messenger, notes pad and file server on a 4.7" e-paper panel.
 
+| Home | Mesh | Quick panel | Asleep |
+|---|---|---|---|
+| ![Home screen](docs/img/home.png) | ![Mesh app](docs/img/mesh.png) | ![Quick panel](docs/img/quick-panel.png) | ![Sleep page](docs/img/sleeping.png) |
+
+Screens are captured from the device's own framebuffer.
+
+## Contents
+
+- [Features](#features)
+- [Install a release](#install-a-release)
+- [First start](#first-start)
+- [Using the mesh](#using-the-mesh)
+- [Keys](#keys)
+- [Hardware](#hardware)
+- [Build from source](#build-from-source)
+- [Web API](#web-api)
+- [Serial commands](#serial-commands)
+- [Releases and updates](#releases-and-updates)
+- [Status: what is tested](#status-what-is-tested)
+- [Documentation](#documentation)
+- [Contributing](#contributing)
+- [Licence](#licence)
+
 ## Features
 
 - **Reader**: EPUB and TXT books from the memory card, serif text, page turns by
   tap or button, remembers the position in every book, select several
   books to delete them.
-- **Mesh**: MeshCore companion over the SX1262 radio (915 MHz presets for
-  Australia), channels, direct contacts, floods and adverts.
+- **Mesh**: MeshCore companion over the SX1262 radio (regional 915 MHz
+  presets and others, chosen in Mesh > Settings), channels, direct contacts
+  with delivery receipts, floods and adverts.
 - **Notes**: on-screen keyboard with word suggestions, notes saved as text files.
 - **Files**: browse the whole card, open, rename, move, delete, create folders,
   unmount, format.
@@ -25,6 +49,46 @@ messenger, notes pad and file server on a 4.7" e-paper panel.
   backup and restore to the card, firmware update check.
 - **Quick panel**: swipe down from the top for Wi-Fi, web, hotspot, screen
   clean, fast or quality refresh, light, rotation and sleep.
+
+## Install a release
+
+No toolchain needed. Download `adrn-<version>-full.bin` from the
+[latest release](https://github.com/arunktym/ADRN/releases/latest), connect
+the board by USB and write it with [esptool](https://github.com/espressif/esptool):
+
+```
+pip install esptool
+esptool.py --chip esp32s3 write_flash 0x0 adrn-<version>-full.bin
+```
+
+If the board is not detected, hold BOOT, press RST, release BOOT, and run
+the command again. Press RST when it finishes. Later versions can be
+installed from the device itself (Settings > Firmware update) or by
+uploading `adrn-<version>.bin` in the web UI.
+
+## First start
+
+1. Insert a FAT32 card. Books go in `/books`, notes in `/notes`, pictures in
+   `/pictures`; the Files app creates them on demand.
+2. The first boot asks for a four-corner touch calibration.
+3. Open Network, join a Wi-Fi network (or use the hotspot and the setup page).
+4. The web UI address and its password are shown in Network and printed on
+   the serial log at `[web] started`. User name `adrn`.
+
+## Using the mesh
+
+1. Open Mesh > Settings and switch "Mesh enabled" on. The radio is off until
+   you do.
+2. Pick the region preset your local MeshCore network uses. Two nodes on
+   different presets cannot hear each other at all, and the radio listens
+   on one preset at a time.
+3. "Scan for nodes" sends one advert and lists whoever answers. Messages on
+   the Public channel reach everyone in range; add a contact for direct
+   messages.
+4. GPS is off until switched on under Network. It is only needed for
+   position in adverts and for weather by location.
+
+The radio listens only while the device is awake. More in [docs/mesh.md](docs/mesh.md).
 
 ## Keys
 
@@ -56,7 +120,7 @@ messenger, notes pad and file server on a 4.7" e-paper panel.
 
 Pin map: `src/common/board_pins.h`.
 
-## Build
+## Build from source
 
 PlatformIO, Arduino core 2.0.17 (espressif32 6.13.0).
 
@@ -70,15 +134,6 @@ pio device monitor
 The version in `VERSION` and the build date are stamped into the firmware
 image by `tools/patch_desc.py`; the device shows them on the boot screen and
 in Settings.
-
-## First start
-
-1. Insert a FAT32 card. Books go in `/books`, notes in `/notes`, pictures in
-   `/pictures`; the Files app creates them on demand.
-2. The first boot asks for a four-corner touch calibration.
-3. Open Network, join a Wi-Fi network (or use the hotspot and the setup page).
-4. The web UI address and its password are printed on the serial log at
-   `[web] started` and shown in Network. User name `adrn`.
 
 ## Web API
 
@@ -103,7 +158,10 @@ TLS certificate without a domain.
 
 ## Serial commands
 
-Type a letter on the serial monitor at 115200 baud (full list in the developer guide).
+Type a letter on the serial monitor at 115200 baud. `S`, `W`, `Z` and `R`
+work in every build; the others are test hooks that exist only in
+development builds and are left out of release images (full list in the
+developer guide).
 
 | Command | Action |
 |---|---|
@@ -147,6 +205,24 @@ To flash a blank board:
 esptool.py --chip esp32s3 write_flash 0x0 releases/<version>/adrn-<version>-full.bin
 ```
 
+## Status: what is tested
+
+Version 1.0.1 was checked on the hardware before release:
+
+| Area | Result |
+|---|---|
+| Sleep and wake (BOOT, touch) | works; the board stays asleep |
+| LoRa transmit | works on every preset tried, also during memory card writes |
+| LoRa receive | the radio listens and reports a clean channel; not yet confirmed against a second node |
+| Memory card, Wi-Fi, clock sync | work |
+| GPS | talks and gives the time; position needs open sky |
+| Web UI security | unauthenticated requests refused; cross-site POSTs refused |
+| Signed updates | genuine image accepted, altered image or signature rejected (verifier built natively) |
+
+Not yet exercised end to end: an over-the-air update from a live server, a
+Bluetooth keyboard on this release, and the low-battery cut-off on a
+draining battery. [CHANGELOG.md](CHANGELOG.md) lists every change.
+
 ## Documentation
 
 - [User guide](docs/user-guide.md): every screen, key and setting
@@ -165,6 +241,15 @@ esptool.py --chip esp32s3 write_flash 0x0 releases/<version>/adrn-<version>-full
 - `lib/`        vendored libraries (epdiy, LVGL, RadioLib, SensorLib, XPowersLib, BQ27220, TinyGPSPlus, JPEGDEC)
 - `boards/`     PlatformIO board definition
 - `tools/`      build helpers and the release script
+
+## Contributing
+
+Bug reports and patches are welcome through GitHub issues and pull
+requests. Please say which hardware revision you have (printed on the
+board) and attach the serial log; `docs/troubleshooting.md` shows how to
+capture it. The project's own sources build without compiler warnings, and
+changes should keep it that way. Never commit `secrets.ini` or
+`signing_key.pem`.
 
 ## Licence
 
